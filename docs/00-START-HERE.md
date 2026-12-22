@@ -147,7 +147,7 @@ official ONNX conformance) is documented in
 - `jpegai/models/gain.py`, `jpegai/coder/brm.py`, `jpegai/train/stages.py`: adds zero-init
   per-channel gain vectors (`144` params at `tierA`, `256` at `full`) applied **inside** the
   MCM coset loop so encoder and decoder stay identical.
-- **Measured `p8_vr_mcm_IV` results (honest status):**
+- **Measured `p8_vr_mcm_IV` results:**
   - Kodak 24-image BD-rate: **−25.6% AVG vs JPEG** (7/11), **+38.6% vs VVC** (5/10).
   - Rate span: **`9.40×`** on Kodak 24-image mean (`1.7790 / 0.1893 bpp`), **`9.51×`** on its
     CUDA validation image, **`8.21×`** on `kodim01` (CPU) — slightly **below** the original
@@ -224,10 +224,9 @@ A full audit of the codebase after training surfaced and fixed a second wave of 
 ```text
 paper/
   paper_text.txt        extracted paper text (gitignored, IEEE copyright)
-  rasterize.py          minimal PDF vector-path renderer for Tables I–VI & Fig. 2
   imgs/                 rasterised tables and figures (gitignored)
 ```
 
 Tables I–VI and Fig. 2 are stored in the PDF as vector glyph outlines inside Form XObjects,
-which plain text extraction misses; `paper/rasterize.py` renders them directly from the PDF
-content stream.
+which plain text extraction misses; local rendered images are kept untracked under
+`paper/imgs/`.

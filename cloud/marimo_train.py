@@ -472,10 +472,9 @@ def _write_variants():
 _write_variants()
 
 # ========================= CELL 6 — launch, detached ==========================
-# THIS SESSION'S JOB IS PHASE 8, and it is one chained run rather than a fan-out.
-# Last session's seven jobs are all finished and reported; they are kept below in
-# `DONE` -- not launched -- because the notebook is the only place that records what
-# each of them was FOR, and deleting them would leave the results files unexplained.
+# Active job: variable-rate gain-unit training (`p8_vr_mcm`), one chained run.
+# Previous finished jobs are kept below in `DONE` (not launched) so the notebook
+# still documents how the existing results files were produced.
 #
 # Why a chain and not four parallel lanes. Table II's variable-rate schedule is
 # sequential by construction: stage IV warm-starts from stage III's `final.pt`, so
@@ -599,9 +598,9 @@ DONE = {
 # `{job: the file it must warm-start from}`. A job that measures a BUDGET, a MODULE or
 # a RATE-COVERAGE difference must not also carry an INITIALISATION difference, so these
 # refuse to start cold rather than produce a number nothing can be compared against.
-# Per-job paths, not one shared seed: Phase 8 inherits ladder_p6_long, last session's
-# runs inherited ladder_p5, and a single `have_seed` flag checked the wrong file for
-# whichever of the two was not the current work.
+# Per-job paths, not one shared seed: `p8_vr_mcm` inherits `ladder_p6_long`, earlier
+# runs inherited `ladder_p5`, and a single `have_seed` flag checked the wrong file for
+# whichever of the two was not currently active.
 REQUIRE_SEED = {
     "p8_vr_mcm": P8_SEED,
     "ladder_p6_long": "checkpoints/ladder_p5/beta0.012/final.pt",

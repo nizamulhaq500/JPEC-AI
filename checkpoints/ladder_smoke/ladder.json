@@ -11,7 +11,7 @@
    "gap_pct": 0.21053292373957475,
    "y_oor_pct": 0.0,
    "y_exact": true,
-   "path": "/Users/nizam/JPEC AI/checkpoints/ladder_smoke/beta0.002/final.pt"
+   "path": "checkpoints/ladder_smoke/beta0.002/final.pt"
   },
   {
    "beta": 0.012,
@@ -24,7 +24,7 @@
    "gap_pct": 0.1861966204891686,
    "y_oor_pct": 0.0,
    "y_exact": true,
-   "path": "/Users/nizam/JPEC AI/checkpoints/ladder_smoke/beta0.012/final.pt"
+   "path": "checkpoints/ladder_smoke/beta0.012/final.pt"
   }
  ],
  "elapsed_s": 60.5

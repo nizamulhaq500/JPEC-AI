@@ -1,6 +1,6 @@
 {
  "dataset": "kodak",
- "root": "/Users/nizam/JPEC AI/data/kodak",
+ "root": "data/kodak",
  "n_images": 24,
  "metrics": [
   "ms_ssim",

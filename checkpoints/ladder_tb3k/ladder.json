@@ -7,14 +7,14 @@
    "valid_bpp": 0.4621479958295822,
    "valid_psnr": 23.016451120376587,
    "valid_set": [
-    "/Users/nizam/JPEC AI/data/div2k/DIV2K_valid_HR"
+    "data/div2k/DIV2K_valid_HR"
    ],
    "act_bpp": 0.4126519097222222,
    "gap_q_pct": 1.2864767195893534,
    "gap_pct": 3.451274613682442,
    "y_oor_pct": 0.0,
    "y_exact": true,
-   "path": "/Users/nizam/JPEC AI/checkpoints/ladder_tb3k/beta0.002/final.pt"
+   "path": "checkpoints/ladder_tb3k/beta0.002/final.pt"
   },
   {
    "beta": 0.03,
@@ -23,14 +23,14 @@
    "valid_bpp": 0.868648111820221,
    "valid_psnr": 25.45615553855896,
    "valid_set": [
-    "/Users/nizam/JPEC AI/data/div2k/DIV2K_valid_HR"
+    "data/div2k/DIV2K_valid_HR"
    ],
    "act_bpp": 0.7383355034722222,
    "gap_q_pct": 1.8537392515731026,
    "gap_pct": 2.68611048636561,
    "y_oor_pct": 0.0,
    "y_exact": true,
-   "path": "/Users/nizam/JPEC AI/checkpoints/ladder_tb3k/beta0.03/final.pt"
+   "path": "checkpoints/ladder_tb3k/beta0.03/final.pt"
   },
   {
    "beta": 0.2,
@@ -39,14 +39,14 @@
    "valid_bpp": 1.0835562869906425,
    "valid_psnr": 26.40861701965332,
    "valid_set": [
-    "/Users/nizam/JPEC AI/data/div2k/DIV2K_valid_HR"
+    "data/div2k/DIV2K_valid_HR"
    ],
    "act_bpp": 0.9503038194444444,
    "gap_q_pct": 2.2431834739596734,
    "gap_pct": 2.668585710818705,
    "y_oor_pct": 0.0,
    "y_exact": true,
-   "path": "/Users/nizam/JPEC AI/checkpoints/ladder_tb3k/beta0.2/final.pt"
+   "path": "checkpoints/ladder_tb3k/beta0.2/final.pt"
   }
  ],
  "elapsed_s": 4347.6

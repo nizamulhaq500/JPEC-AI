@@ -8,7 +8,7 @@ Every panel is backed by the real codec: the sidebar loads a trained checkpoint 
 CLI's own loader, and each control drives `engine.encode/decode/latent_maps`, which call
 `model.compress/decompress/forward` -- the exact path `jpegai encode/decode` takes, not a
 parallel reimplementation. The "Not in this build" expander renders
-`engine.CAPABILITIES["out"]` verbatim, so the honesty boundary is on screen.
+`engine.CAPABILITIES["out"]` verbatim, keeping the scope boundary visible on screen.
 
 Responsiveness: Streamlit reruns the whole script on every widget change, so each heavy
 codec call is memoised with `st.cache_data` -- keyed on the image id + the panel's knobs,
@@ -160,7 +160,7 @@ def _sidebar():
 
 
 def _capabilities_panel():
-    """Render the honesty boundary verbatim: what the build shows, what it does not."""
+    """Render the scope summary: what this build supports and what it leaves out."""
     a, b = st.columns(2)
     with a:
         st.markdown("**In scope — backed by the codec**")

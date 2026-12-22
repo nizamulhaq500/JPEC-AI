@@ -38,21 +38,17 @@
 # `docs/06-normative-constants.md` cites it file-by-file instead of vendoring it.
 /ref/
 
-# The paper's own text and figures are IEEE copyright (DOI 10.1109/TCSVT.2025.3613244)
-# and are not ours to redistribute. `docs/` cites and paraphrases; the source stays local.
-paper/paper_text.txt
-paper/imgs/
+# Local source extracts and helper scripts stay untracked (IEEE copyright for the paper,
+# local PDF paths in helper scripts).
+/paper/paper_text.txt
+/paper/imgs/
+/paper/rasterize.py
 
-# The written report is untracked *on purpose*, not by accident. The version that was
-# pushed predates the 9-point full-width ladder, so every result in it is stale, and it
-# was never reviewed. It is being rewritten from scratch as Phase 14 -- once as the
-# report proper, once at more depth for interview preparation. Until then the drafts stay
-# local: 240 KB of prose is raw material for that rewrite, and deleting it would cost
-# real work, but publishing wrong numbers costs more.
-#
-# Note for later: `git rm --cached` takes these out of the *current* tree. The old PDF is
-# still reachable from history, so if it ever needs to be truly gone that is a separate
-# job (filter-repo, force push, and every clone re-cloned).
+# Raw training logs and cloud snapshot dumps stay local.
+/logs/
+/cloud_results/
+
+# Local report drafts and rendered builds stay out of the repository.
 /report/
 /JPEG-AI-Report.pdf
 /JPEG-AI-Report.html

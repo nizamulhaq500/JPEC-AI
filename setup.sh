@@ -2,7 +2,7 @@
 # ---------------------------------------------------------------------------
 # JPEG AI reimplementation — one-time environment + dataset setup.
 #
-#   cd "/Users/nizam/JPEC AI" && bash setup.sh
+#   bash setup.sh
 #
 # Everything here touches the network, so it has to run on your own machine.
 # Safe to re-run: each step is skipped if already done.

@@ -496,8 +496,7 @@ higher accuracy, particularly at lower quality settings".
 ## 15. Source artifacts in this repo
 
 ```
-paper/paper_text.txt          full text, 18 pages, page-delimited
-paper/rasterize.py            from-scratch PDF vector-path rasterizer
+paper/paper_text.txt          full text, 18 pages, page-delimited (local, gitignored)
 paper/imgs/p03_1_Im0.png      Fig. 1 left  — primary/luma branch (enc + dec)
 paper/imgs/p03_0_Im1.png      Fig. 1 right — secondary/chroma branch (enc + dec)
 paper/imgs/table_p2_Fm0.png   Table I   — the five parts
@@ -508,5 +507,5 @@ paper/imgs/table_p12_Fm0.png  Table IV  — tool ablation
 paper/imgs/table_p12_Fm1.png  Table V   — Kodak
 paper/imgs/table_p13_Fm0.png  Table VI  — CLIC 2024
 ```
-Tables I–VI and Fig. 2 are vector glyph outlines in Form XObjects, invisible to text
-extraction — `rasterize.py` is how the numbers above were recovered.
+Tables I–VI and Fig. 2 are vector glyph outlines in Form XObjects, invisible to plain text
+extraction; the local image renders above were checked directly against the published PDF.

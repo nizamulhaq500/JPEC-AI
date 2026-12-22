@@ -14,22 +14,22 @@ scipy>=1.11
 
 # --- learned-compression scaffolding + baselines + range coder ---
 # Gives us pretrained bmshj2018/mbt2018/cheng2020 to benchmark against,
-# and a working range coder to use until our me-tANS is trustworthy (Phase 9).
+# and the range coder used in place of me-tANS.
 compressai>=1.2.6
 
-# --- metrics (Phase 2) ---
+# --- metrics ---
 pytorch-msssim>=1.0.0
 piq>=0.8.0
 pyiqa>=0.1.11          # IQA-PyTorch: NLPD, PSNR-HVS-M, IW-SSIM
 
-# --- anchors (Phase 1) ---
+# --- anchors ---
 pillow-avif-plugin>=1.4.1   # AVIF = AV1 intra, our realistic VVC-class competitor
 
 # --- plots + report ---
 matplotlib>=3.8
 pandas>=2.1
 
-# --- demo (Phase 14) ---
+# --- demo ---
 streamlit>=1.30
 streamlit-drawable-canvas>=0.9.3   # RoI mask painting
 

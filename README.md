@@ -236,7 +236,6 @@ jpegai/
   cli.py         encode / decode / inspect / bench / conform entry point
 demo/            Streamlit app + headless engine over the real codec path
 cloud/           marimo notebook and seed stripper for rented GPU runs
-cloud_results/   logs and ladder.json snapshots from cloud runs
 results/         benchmark JSON, markdown, and RD plots (regenerable from JSON)
 tests/           20 test files, 588 pytest tests
 tools/           scan_per_image.py — median/MAD outlier detector for coder desyncs
@@ -250,7 +249,7 @@ format.
 ## What Is Not Checked Into Git
 
 Datasets (`data/`), model weights (`checkpoints/`, except each run's `ladder.json`), the WG1
-reference software (`ref/`), IEEE-copyrighted paper extracts (`paper/paper_text.txt`,
-`paper/imgs/`), cloud seed tarballs (`cloud/seeds*/`), and local draft report builds (`report/`,
-`JPEG-AI-Report.{html,pdf}`). `setup.sh` fetches datasets;
-[docs/07-training-runbook.md](docs/07-training-runbook.md) reproduces training.
+reference software (`ref/`), local paper extracts and helper scripts (`paper/`), raw training
+logs and cloud run dumps (`logs/`, `cloud_results/`), cloud seed tarballs (`cloud/seeds*/`),
+and local draft report builds (`report/`, `JPEG-AI-Report.{html,pdf}`). `setup.sh` fetches
+datasets; [docs/07-training-runbook.md](docs/07-training-runbook.md) reproduces training.

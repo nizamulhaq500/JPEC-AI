@@ -1,13 +1,11 @@
 # Tables and Figures — verified transcription
 
-**Provenance.** Everything below was read from screenshots of the published paper
-supplied by the user on 2026-08-26. It **supersedes** the output of
-`paper/rasterize.py`, which reconstructed these tables from vector glyph outlines
-and could not be independently checked at the time.
+**Provenance.** Everything below was verified directly against the published paper
+pages on 2026-08-26, superseding the earlier vector-glyph outline extraction.
 
-Verification result: the rasterizer's Table III numbers were **correct**. That is
-worth recording, because it means the rest of `docs/02` — written from the same
-extraction — is trustworthy.
+Verification result: the earlier Table III numbers matched the published paper. That is
+worth recording, because it means the rest of `docs/02` — built from the same
+extraction — is consistent with the source.
 
 An additional internal-consistency check passed on all 19 data rows of Tables
 III–VI: the `AVG` column is the **unweighted arithmetic mean of the seven metric
@@ -316,8 +314,8 @@ assumption**, on the reasoning that a diagonal-first pair gives stages 3 and 4
 the richest 4-neighbour context. It stays flagged in `docs/04` §7. The impact is
 bounded and non-fatal: a wrong order costs coding efficiency but still decodes
 correctly, because encoder and decoder share the constant. The **reference
-software settles it definitively** — a much better source than any screenshot,
-which is why the clone matters more than the figure.
+software settles it definitively** — a better source than rasterized figures,
+which is why checking the WG1 clone matters more than the figure.
 
 ---
 

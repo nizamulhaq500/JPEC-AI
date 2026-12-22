@@ -1,9 +1,8 @@
 # 01 — Foundations: What You Must Understand Before the Paper Makes Sense
 
-The paper assumes you already know learned image compression. You probably don't yet, and
-the paper never explains it — it is an *overview of a standard*, written for people who
-already sat in the JPEG committee. This chapter is the missing prerequisite. Nothing here
-is from the paper; it is the surrounding literature that JPEG AI is built on.
+The overview paper assumes familiarity with learned image compression, since it is written
+as a *summary of a standard* rather than an introduction. These notes cover the prerequisite
+concepts from the surrounding literature that JPEG AI builds on.
 
 ---
 

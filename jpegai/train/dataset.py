@@ -212,7 +212,7 @@ def build_loaders(config, *, batch: int | None = None, workers: int = 4,
 
     valid_root = config.data.valid
     if not list_images(valid_root):
-        # DIV2K_valid_HR download failed for the user, so fall back to the test
+        # If DIV2K_valid_HR is missing or incomplete, fall back to the test
         # set rather than crashing 30 s into a training run. Loud, because
         # validating on the test set is a real methodological problem: it is fine
         # for watching a loss curve, and not fine for any number in the report.

@@ -789,7 +789,7 @@ def main(argv: list[str] | None = None) -> int:
         for d in dirs:
             # One ladder keeps the plain name, so an existing cache and every command
             # already written down still hit. Several have to be told apart, and the
-            # directory name is what the user chose to call the phase -- `ladder_p6`
+            # directory name identifies the run -- `ladder_p6`
             # becomes `ours-ladder_p6`, which is also what `--anchor` then takes.
             # Disambiguate colliding basenames (e.g. `a/beta0.012` vs `b/beta0.012`)
             # using parent name / numeric suffix so curves never silently overwrite.

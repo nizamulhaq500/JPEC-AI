@@ -6,7 +6,7 @@ and the app layer stays a thin shell. It drives the exact encode/decode path the
 (`jpegai.cli`, `jpegai.codestream`), so what the demo shows is what `jpegai encode/decode`
 produces, not a parallel reimplementation.
 
-Scope is the CLI's scope, honestly (see `CAPABILITIES`): variable-rate Delta_beta, RoI via
+Scope matches the CLI (`CAPABILITIES`): variable-rate Delta_beta, RoI via
 the gain quality map, the luma-only base-vs-full decode on one codestream, and the latent
 bit-allocation view the forward pass already exposes. Tiling, region random-access,
 progressive truncation, skip mode, and multiple normative decoder IDs are *not* in this
@@ -22,8 +22,8 @@ import torch
 from jpegai import cli
 from jpegai.codestream import coded_bytes, describe, write_packet
 
-# What the demo can honestly show, and what it deliberately cannot. The app renders this
-# verbatim, so the honesty boundary is on screen, not buried in a footnote.
+# What the demo supports and what it leaves out. The app renders this verbatim so the
+# scope boundary stays visible in the UI.
 CAPABILITIES = {
     "in": [
         "Variable rate -- luma/chroma Δβ on a gain checkpoint, one set of weights",
@@ -35,7 +35,7 @@ CAPABILITIES = {
     "out": [
         "Progressive decode -- needs residual truncation; not in this build",
         "Random-access crop -- needs region partitioning; not in this build",
-        "Skip-mode overlay -- Phase 9 skip mode not built",
+        "Skip-mode overlay -- skip mode not in this build",
         "Three normative decoder IDs -- only base/full here (Track B)",
         "Synthesis tiling for bounded-memory 4K decode -- not in this build",
     ],

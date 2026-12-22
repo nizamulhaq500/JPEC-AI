@@ -5,8 +5,7 @@ returns True on this machine and then the first allocation raises
 
     RuntimeError: The MPS backend is supported on macOS 14.0+
 
-even under Darwin 25.5 (macOS 26), because the sandbox this project is developed in
-does not expose Metal. A codec that dies three hours into a training run because
+even under Darwin 25.5 (macOS 26), in environments that do not expose Metal. A codec that dies three hours into a training run because
 the *first* tensor allocation failed is a bad way to find that out, so the probe
 allocates and matmuls a real tensor before promising the device works.
 """
