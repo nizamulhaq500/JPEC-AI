@@ -253,7 +253,7 @@ def main(argv: list[str] | None = None) -> None:
     # Cross-check the two shipped configs against invariants that must hold for
     # the architecture to be JPEG AI at all. Cheap, and catches an edit that
     # breaks eq. (3) or the pixel-shuffle arithmetic months before training does.
-    if args.config == "tierA":
+    if args.config in ("tierA", "full"):
         print("\ninvariant checks")
         for name in ("tierA", "full"):
             c = load_config(name)

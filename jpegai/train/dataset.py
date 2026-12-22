@@ -100,18 +100,18 @@ class CropDataset(Dataset):
             # torch's DataLoader workers each get their own fork of self._rng, so
             # this is seeded per-worker by torch, not by us. Using python's global
             # random here would make every worker draw the same offsets.
-            top = random.randint(0, h - c)
-            left = random.randint(0, w - c)
+            top = self._rng.randint(0, h - c)
+            left = self._rng.randint(0, w - c)
             arr = arr[top:top + c, left:left + c]
 
         if self.augment:
             # Exact pixel permutations only. The dihedral group of the square is
             # 8 elements and every one of them is a valid natural image, so this
             # is an 8x dataset multiplier at zero statistical cost.
-            k = random.randint(0, 3)
+            k = self._rng.randint(0, 3)
             if k:
                 arr = np.rot90(arr, k)
-            if random.random() < 0.5:
+            if self._rng.random() < 0.5:
                 arr = arr[:, ::-1]
         return _to_tensor(arr)
 
@@ -190,8 +190,9 @@ def probe_workers(requested: int) -> int:
         next(iter(probe))
         return requested
     except Exception as exc:
+        msg = (str(exc).splitlines() or [str(exc)])[0][:80]
         print(f"WARNING: DataLoader workers unavailable ({type(exc).__name__}: "
-              f"{str(exc).splitlines()[0][:80]}); falling back to num_workers=0. "
+              f"{msg}); falling back to num_workers=0. "
               f"Training will be slower but correct.")
         return 0
 
@@ -226,6 +227,11 @@ def build_loaders(config, *, batch: int | None = None, workers: int = 4,
         limit=valid_limit,
     )
 
+    def _worker_init(_worker_id: int) -> None:
+        info = torch.utils.data.get_worker_info()
+        if info is not None and hasattr(info.dataset, "_rng"):
+            info.dataset._rng = random.Random(info.seed)
+
     workers = probe_workers(workers)
     loader = DataLoader(
         train,
@@ -235,6 +241,7 @@ def build_loaders(config, *, batch: int | None = None, workers: int = 4,
         pin_memory=False,                   # no effect on MPS, costs a copy on CPU
         drop_last=True,                     # a short final batch skews batchnorm-free
         persistent_workers=workers > 0,     # respawning 4 workers per epoch is ~1 s
+        worker_init_fn=_worker_init if workers > 0 else None,
     )
     return loader, valid
 

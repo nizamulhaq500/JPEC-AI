@@ -853,21 +853,24 @@ def check_mcm(r: Report, device, tier: str = "tierA") -> None:
 # ---------------------------------------------------------------------------
 # The trained gate
 # ---------------------------------------------------------------------------
-def check_trained(r: Report, device, checkpoint: Path, tier: str,
+def check_trained(r: Report, device, checkpoint: Path, tier: str | None,
                   images: int = 4) -> None:
     from jpegai.train.dataset import ImageDataset
     from jpegai.train.loop import load_checkpoint, roundtrip_check
 
-    cfg = load_config(tier)
     blob = torch.load(checkpoint, map_location="cpu", weights_only=False)
-    kind = blob.get("meta", {}).get("model", "scale")
+    meta = blob.get("meta", {})
+    eff_tier = tier or meta.get("tier", "tierA")
+    cfg = load_config(eff_tier)
+    kind = meta.get("model", "scale")
+    tools = tuple(meta.get("tools", ()))
     # `build_any_model`, not `build_model`: the ladders write "twobranch" and
     # "twobranch-split" into meta["model"], and the hyperprior builder rejects both.
-    m = build_any_model(cfg, kind).to(device)
+    m = build_any_model(cfg, kind, tools=tools).to(device)
     load_checkpoint(checkpoint, m)
     m.eval()
 
-    r.section(f"Trained gate -- {checkpoint.name} ({kind}, step {blob.get('step')})")
+    r.section(f"Trained gate -- {checkpoint.name} ({kind}, {eff_tier}, step {blob.get('step')})")
     ds = ImageDataset(cfg.data.test, max_side=768, multiple=64, limit=images)
 
     gaps_q, gaps, oor, exact = [], [], [], []
@@ -906,7 +909,9 @@ def check_trained(r: Report, device, checkpoint: Path, tier: str,
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m jpegai.models.selftest")
-    ap.add_argument("--tier", default="tierA")
+    ap.add_argument("--tier", default=None,
+                    help="tier config for structural checks (default tierA) and trained "
+                         "gate (default: read from checkpoint meta)")
     ap.add_argument("--device", default="cpu",
                     help="cpu is the default here on purpose: the checks are about "
                          "correctness, and CPU is the reference implementation")
@@ -923,17 +928,18 @@ def main(argv=None) -> int:
     device = pick_device(args.device)
     r = Report()
 
-    print(f"Phase 3-6 self-test -- tier {args.tier}, device {device}")
+    struct_tier = args.tier or "tierA"
+    print(f"Phase 3-6 self-test -- tier {struct_tier}, device {device}")
     check_shapes(r)
     check_cdf(r)
     check_lower_bound(r)
     check_entropy_roundtrip(r, device)
     check_degenerate_init(r, device)
-    check_model(r, device, args.tier)
+    check_model(r, device, struct_tier)
     if not args.skip_two_branch:
-        check_two_branch(r, device, args.tier)
-        check_split_hyper(r, device, args.tier)
-        check_mcm(r, device, args.tier)
+        check_two_branch(r, device, struct_tier)
+        check_split_hyper(r, device, struct_tier)
+        check_mcm(r, device, struct_tier)
     if args.checkpoint:
         check_trained(r, device, Path(args.checkpoint), args.tier, args.images)
     else:

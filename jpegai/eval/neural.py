@@ -360,7 +360,7 @@ class VariableRateCodec(NeuralCodec):
         return None if beta is None else float(beta)
 
     @classmethod
-    def from_checkpoint(cls, path, points=None, *, tier: str = "tierA",
+    def from_checkpoint(cls, path, points=None, *, tier: str | None = None,
                         pattern: str = "final.pt", **kw) -> "VariableRateCodec":
         """Accept either the `.pt` itself or the directory holding it.
 
@@ -383,6 +383,10 @@ class VariableRateCodec(NeuralCodec):
             p = ck
         if not p.exists():
             raise FileNotFoundError(f"no checkpoint at {p}")
+        if tier is None:
+            import torch
+            blob = torch.load(p, map_location="cpu", weights_only=False)
+            tier = blob.get("meta", {}).get("tier", "tierA")
         if points is None:
             from jpegai.config import load_config
             points = load_config(tier).rate.beta_eval_points

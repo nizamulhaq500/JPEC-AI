@@ -63,7 +63,8 @@ Three implementation-relevant observations the table makes that the prose does n
    either length-prefixed or derivable from the PIH — a question for Part 1 or
    the reference software.
 3. **Six mandatory markers, four optional.** A minimal conformant codestream is
-   `SOC · PIH · SOZ · SORp · SORs · EOC`. That is our Phase 9 target, and every
+   `SOC · PIH · SOZ · SORp · SORs · EOC`. That is the normative target if this repo
+   ever replaces its lossless `.jpegai` wrapper with marker-level segments; every
    optional marker is a separate, independently testable increment.
 
 ---
@@ -136,7 +137,7 @@ Baseline "All on" corresponds to encoderID 0 / decoderID 1.
 
 * **RVS is the whole ballgame**: 2.2 pp of the 20.2 pp total, at no measurable
   compute cost, and it is a lookup-table rescaling of the entropy model rather
-  than a network. Our Phase 10 must not treat it as optional polish. Its effect
+  than a network, so the optional tools layer must not treat it as polish. Its effect
   is concentrated in FSIM (−26.9 → −20.2, a 6.7 pp swing) and VMAF (−34.9 →
   −28.8, 6.1 pp), i.e. RVS is mostly buying *perceptual* quality, not MSE.
 * **ICCI is a bad trade at BOP.** 4.6 kMAC/pxl — **17% of the entire decoder
@@ -189,8 +190,8 @@ contradiction — but it means Table III's "28" is really 27.7.
 
 ### These two tables are the most important ones for *our* project
 
-We will evaluate on **Kodak**, because it is 24 images and we can afford it. So
-Table V, not Table III, is our yardstick — and it is dramatically less flattering:
+Kodak is the evaluation set, because it is 24 images and affordable. So
+Table V, not Table III, is the yardstick — and it is dramatically less flattering:
 
 | | CTC (Table III) | Kodak (Table V) | penalty |
 |---|---|---|---|
@@ -257,8 +258,7 @@ completely independent of chroma.** Three things follow, and all three are free:
      conformant — you simply never parse SORs;
    * luma decode latency never depends on chroma;
    * we can build, train and evaluate the entire primary branch before writing a
-     line of the secondary branch. **This is why the phase ordering in
-     `docs/03` is correct** — Phase 4's two-branch work is genuinely additive.
+     line of the secondary branch — the two-branch split is genuinely additive.
 
 **5. Four arithmetic coders, three marker segments.** Confirms the Table II
 reading above.
@@ -279,9 +279,8 @@ recording so nobody later "fixes" our naming to match the figure.
 
 No gain unit, quality map, RVS, LSBS, LEF, ICCI or EFE block appears. Figure 1 is
 the *core* pipeline; every tool in §VI-G…VI-M is folded inside these boxes or
-sits outside them. Useful confirmation that our layered plan — core first
-(Phases 3–6), tools after (Phase 10) — matches how the standard itself is
-decomposed.
+sits outside them — matching the repo's split between the core codec pipeline and
+the optional `jpegai/models/tools/` modules.
 
 ---
 
@@ -343,7 +342,7 @@ extraction. Verbatim substance:
 **The dual-state detail is a hard requirement, not a note.** Two interleaved
 substreams with two independent ANS states, even single-threaded, changes the
 bitstream layout — a single-state decoder will not parse a conformant stream. It
-must be designed into Phase 9 from the start rather than retrofitted. It exists
+must be designed into any future me-tANS coder from the start rather than retrofitted. It exists
 to break the serial dependency chain: ANS decode is inherently sequential
 (state → symbol → state), so two states let a superscalar CPU keep two
 dependency chains in flight and roughly double throughput with no extra tables.
@@ -364,12 +363,13 @@ branch per symbol, our tables are laid out wrong.
 | 2 | `I_σ` → 32 σ-class mapping | **open** — blocks the entropy stage |
 | 3 | `step` / `sigmaPrecision` values | **open** |
 | 4 | `skip_threshold` | **open** |
-| 5 | MCM group ordering | **narrowed** — 2×2 spatial, channel-constant confirmed; position→stage still open |
+| 5 | MCM group ordering | **resolved** — 2×2 spatial, channel-constant; coset order `(0,0)→(1,1)→(0,1)→(1,0)` derived twice from the reference software ([06](06-normative-constants.md) §5) |
 | 6 | Secondary analysis stage count | **resolved** — Fig. 1's concatenation of `ŷ_UV` with `ŷ_Y` requires equal spatial size, so 4:2:0 chroma must use one fewer stage. Dimensionally forced. |
 | 7 | tANS `tableLog` / spread function | **open**, plus a new requirement: two interleaved substreams, two states |
 | 8 | `p̈_UV` pre-shuffle channel count | **open** |
 | 9 | eq. (4) coefficients | **open** — still using the textbook BT.709 inverse |
 
-Net: one resolved, one narrowed, seven still needing the reference software.
+Net at this verification stage: one resolved, one narrowed; the rest are resolved from the
+WG1 reference software in [06-normative-constants.md](06-normative-constants.md).
 Also newly *added* to the list: how `z_Y` and `z_UV` are delimited inside the
 single SOZ segment.

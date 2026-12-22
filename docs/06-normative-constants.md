@@ -152,7 +152,7 @@ CDF rows"; the answer is that `Iσ` carries 7 fractional bits, and the σ-class 
 bits removed. Our guessed `isigma_table_size: 3968` was right, and the loader now
 derives it from the other two constants rather than hardcoding it.
 
-**Correction (Phase 5).** An earlier version of this section said the σ-class is
+**Correction.** An earlier version of this section said the σ-class is
 `Iσ >> 7`. It is not — it is `ceil(Iσ / 2⁷)`. `3967 >> 7 = 30`, which would leave CDF
 row 31 unreachable for every possible `Iσ`, in a design whose stated purpose is a
 small table. Under round-up `ceil(3967 / 128) = 31 = sigma_quant_level − 1`, so the
@@ -173,7 +173,7 @@ than the one predicted, which is the safe direction and the only one available.
 ### 3.2 Why `Iσ` must stay an integer — a stronger reason than the paper gives
 
 The paper motivates the integer `Iσ` on storage and on the RVS/LSBS tables that index
-by it. There is a harder reason, found by measurement in Phase 5.
+by it. There is a harder reason, found by measurement in the split-hyper codec.
 
 `SigmaIndex.table_row(Iσ)` and `GaussianConditional.build_indexes(σ(Iσ))` implement the
 same rule by two routes. Over all 3968 valid indices they agree on 3957 and **disagree
@@ -201,7 +201,7 @@ with both sides reporting success.
 So the argument for the integer index is not that it saves space. It is that
 `table_row` on an integer is exact on every device and in every build, while
 `build_indexes` on a reconstructed float σ is at the mercy of how each side happened to
-compute an exponential. **Phase 11's cross-device bit-exactness requirement is
+compute an exponential. **Cross-device bit-exactness is
 unachievable through the float path.**
 
 Two rules follow, both now enforced in code rather than remembered:
@@ -218,13 +218,12 @@ itself — encode with the integer row, decode with the float row, assert the la
 comes back wrong — so a change to either path fails a test instead of shipping a
 broken bitstream.
 
-**Still open: `sigma_bound_offset = 0.5`.** Confirmed as a constant, still unused in
-our code, and it has two plausible readings we cannot yet separate: a rounding offset
-applied before the shift (which would make the rule round-to-nearest rather than
-round-up, and would then *contradict* the reachability argument above), or a widening
-of the CDF tail bound. The reachability argument and Phase 3's escape measurement both
-point at round-up, so that is what is implemented; if the supplementary material shows
-otherwise, §3.2 is the section to revisit.
+**A documented ambiguity: `sigma_bound_offset = 0.5`.** Confirmed as a constant, but not
+used in our code. It has two plausible readings: a rounding offset applied before the shift
+(which would make the rule round-to-nearest rather than round-up, and would then *contradict*
+the reachability argument above), or a widening of the CDF tail bound. The reachability
+argument and the escape-rate measurement both point at round-up, so round-up is what is
+implemented; §3.2 records the alternative reading against the constant.
 
 ### 3.1 What 32 levels costs — measured
 
@@ -275,10 +274,11 @@ Three things follow, all of them load-bearing:
 2. **Reported bitrates must come from actual bytes.** The loss's estimate is
    optimistic by exactly this amount, so an RD curve built from it would claim a
    codec ~1.9% better than the one that exists.
-3. **The Phase 3 gate thresholds on the σ-quantised estimate**, not the
-   continuous one. Against the quantised σ the coder agrees to −0.11%, which is
-   what actually tests the CDF construction. The plan's original "estimated within
-   1–2% of actual" would have flagged a correct codec as broken.
+3. **The round-trip gate thresholds on the σ-quantised estimate**, not the
+   continuous one. Against the quantised σ the coder agrees to within ±0.1%
+   (e.g. +0.06% on `p8_vr_mcm_IV` / `kodim01` after fixing gain-unit scaling in
+   `roundtrip_check`), which is what actually tests the CDF construction. An
+   earlier "within 1–2% of actual" target would have flagged a correct codec as broken.
 
 Reproduce with `python -m jpegai.models.selftest --checkpoint <ckpt>`, which
 reports both gaps separately.
@@ -352,9 +352,9 @@ for the reference that is right: it never uses `PixelShuffle`: it moves between 
 above, so the last convolution's channel `k*chs + c` is stage `k`'s channel `c` by
 construction.
 
-Our Phase 6 does not have that freedom, and the difference cost real debugging. Phase 5's
-`HyperDecoder` ends `conv3x3(chs, 4*chs) → PixelShuffle(2)`; Phase 6 reuses the very same
-convolution with `shuffle=False` so that a Phase 5 checkpoint warm-starts as the
+Our MCM implementation does not have that freedom, and the difference cost real debugging.
+`HyperDecoder` ends `conv3x3(chs, 4*chs) → PixelShuffle(2)`; `MCMBranch` reuses the very same
+convolution with `shuffle=False` so that a split-hyper checkpoint warm-starts as the
 identity. That convolution was therefore *trained* under `PixelShuffle`'s mapping —
 input channel `4c + 2i + j` → output channel `c` at sub-position `(i, j)` — so for us
 coset `(i, j)` is the **strided** slice `pred[:, 2i+j :: 4]`, and the contiguous chunk is
@@ -417,7 +417,7 @@ renamed to `tans_mass_bits: 8`.
 | `skip_judge_thr` | **3** | `skip_ls/params.py` |
 | `skip_cube_thr` | **1** default, **3** under CTC | `skip_ls/params.py`; `cfg/oper_point/common.json` |
 
-We had `skip_threshold: 0` with a comment saying "calibrate in Phase 9". No calibration
+We had `skip_threshold: 0` with a note to calibrate it later if skip mode is built. No calibration
 needed — it is 382. The cube override is a max-pool test:
 `cubeflag = (maxpool(diff_yhat) > self.skip_cube_thr)`, `contexts/context.py`. We use
 the CTC value 3 in both configs, since CTC is what the paper's tables were produced
@@ -540,7 +540,7 @@ such in the report:
    rest of the codec frozen. Documented deviation.
 4. **The MOP decoder (id 3)** — not in the standard at all. Our own head, answering a
    question the paper leaves open: what sits between BOP's 28 and HOP's 215 kMAC/pxl.
-   Disabled by default, enabled for the Phase 13 ablation.
+   Disabled by default; enabled for the `ablation.py` tool-off sweep.
 5. **`isigma_pad_value: 1411`** — this one is PAPER, stated in eq. (7), but we have not
    found it in the reference software, so it is unconfirmed.
 6. **Training recipe entirely** — loss weights, LR schedule, iteration budget,

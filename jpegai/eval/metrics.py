@@ -282,6 +282,11 @@ def psnr_hvs_m(ref: torch.Tensor, test: torch.Tensor) -> dict[str, float]:
 
     s_masked, s_plain, count = 0.0, 0.0, 0
     for a_img, b_img in zip(y_ref, y_tst):
+        h, w = a_img.shape
+        ph, pw = (-h) % 8, (-w) % 8
+        if ph or pw:
+            a_img = np.pad(a_img, ((0, ph), (0, pw)), mode="edge")
+            b_img = np.pad(b_img, ((0, ph), (0, pw)), mode="edge")
         a, b = _blocks_8x8(a_img), _blocks_8x8(b_img)
         if len(a) == 0:
             continue
@@ -367,17 +372,25 @@ def _nlpd_approx(ref: torch.Tensor, test: torch.Tensor, scales: int = 6) -> floa
 # ---------------------------------------------------------------------------
 # VMAF (shells out to ffmpeg/libvmaf)
 # ---------------------------------------------------------------------------
+_HAVE_VMAF_CACHE: bool | None = None
+
+
 def _have_vmaf() -> bool:
+    global _HAVE_VMAF_CACHE
+    if _HAVE_VMAF_CACHE is not None:
+        return _HAVE_VMAF_CACHE
     if not shutil.which("ffmpeg"):
+        _HAVE_VMAF_CACHE = False
         return False
     try:
         out = subprocess.run(
             ["ffmpeg", "-hide_banner", "-filters"],
-            capture_output=True, text=True, timeout=20,
+            capture_output=True, text=True, timeout=20, check=False,
         ).stdout
-        return "libvmaf" in out
+        _HAVE_VMAF_CACHE = "libvmaf" in out
     except Exception:
-        return False
+        _HAVE_VMAF_CACHE = False
+    return _HAVE_VMAF_CACHE
 
 
 def vmaf(ref: torch.Tensor, test: torch.Tensor) -> float:
@@ -398,10 +411,11 @@ def vmaf(ref: torch.Tensor, test: torch.Tensor) -> float:
         _save(ref, td / "ref.png")
         _save(test, td / "tst.png")
         log = td / "vmaf.json"
+        esc_log = str(log).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
         cmd = [
             "ffmpeg", "-hide_banner", "-loglevel", "error",
             "-i", str(td / "tst.png"), "-i", str(td / "ref.png"),
-            "-lavfi", f"libvmaf=log_fmt=json:log_path={log}",
+            "-lavfi", f"libvmaf=log_fmt=json:log_path='{esc_log}'",
             "-f", "null", "-",
         ]
         try:
@@ -548,7 +562,10 @@ def compute_all(
         # reference `psnr_hvsm` package. Only fill it in from our own
         # implementation if it was not requested as a metric -- otherwise this
         # would silently overwrite the comparable value with the approximate one.
-        if "psnr_hvs" not in out:
+        # Only populate psnr_hvs when explicitly requested OR when the reference
+        # package is absent (so an omitted-metric run never caches the unpadded
+        # approximation where a later run expects the reference psnr_hvsm score).
+        if "psnr_hvs" not in out and _ref_psnr_hvs is None:
             out["psnr_hvs"] = psnr_hvs_m(ref, test)["psnr_hvs"]
     return out
 

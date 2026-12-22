@@ -148,10 +148,11 @@ def report(rows: list[dict], *, decoder_kmac: dict | None = None) -> str:
         share = 100.0 * skipped / max(total, 1e-9)
         measured = statistics.median(
             100.0 * (1 - r["ms_luma"] / r["ms_full"]) for r in rows)
+        g_s_y_kmac = decoder_kmac.get("g_s_y", 0.0)
         lines += [
             "",
             f"  convolutions skipped: {skipped:.1f} of {total:.1f} decoder kMAC/pxl "
-            f"= {share:.1f}%   (g_s_y, 102.0, still runs)",
+            f"= {share:.1f}%   (g_s_y, {g_s_y_kmac:.1f}, still runs)",
             f"  time saved:           {measured:.1f}%",
         ]
         # Above the arithmetic share is the expected outcome, not a suspicious one --
@@ -184,7 +185,8 @@ def decoder_kmac(model, crop: int = 256) -> dict:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m jpegai.eval.lumaonly")
-    ap.add_argument("--tier", default="tierA")
+    ap.add_argument("--tier", default=None,
+                    help="tier config (default: read from checkpoint meta, else tierA)")
     ap.add_argument("--checkpoint", default=None,
                     help="trained weights; random init is fine for timing, since "
                          "decode cost does not depend on what was learned -- but "
@@ -196,12 +198,17 @@ def main(argv=None) -> int:
 
     seed_everything(0)
     device = pick_device(args.device, verbose=True)
-    cfg = load_config(args.tier)
-
     kind = "twobranch"
+    tools: tuple[str, ...] = ()
+    eff_tier = args.tier or "tierA"
     if args.checkpoint:
         blob = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
-        kind = blob.get("meta", {}).get("model", "twobranch")
+        meta = blob.get("meta", {})
+        kind = meta.get("model", "twobranch")
+        tools = tuple(meta.get("tools", ()))
+        if args.tier is None:
+            eff_tier = meta.get("tier", "tierA")
+    cfg = load_config(eff_tier)
     # Any of the two-branch kinds will do -- the fast path is a property of the
     # branch split, not of which entropy model sits inside a branch. Matching on the
     # prefix means Phase 5's checkpoints work here without another edit.
@@ -210,7 +217,7 @@ def main(argv=None) -> int:
               "only exists on the two-branch codec", file=sys.stderr)
         return 2
 
-    model = build_any_model(cfg, kind).to(device)
+    model = build_any_model(cfg, kind, tools=tools).to(device)
     if args.checkpoint:
         from jpegai.train.loop import load_checkpoint
         load_checkpoint(Path(args.checkpoint), model)

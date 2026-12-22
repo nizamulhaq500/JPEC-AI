@@ -1,231 +1,256 @@
-# JPEG AI — a from-scratch implementation of the learning-based image coding standard
+# JPEG AI — A From-Scratch Learning-Based Image Codec
 
-A working neural image codec built to the architecture described in:
+A working neural image codec built from the architecture described in:
 
 > S. Esenlik, Y. Wu, Z. Zhang, Y.-K. Wang, K. Zhang, L. Zhang, J. Ascenso, S. Liu,
 > "An Overview of the JPEG AI Learning-Based Image Coding Standard,"
 > *IEEE Trans. Circuits Syst. Video Technol.*, vol. 36, no. 2, pp. 2520–2537, Feb. 2026.
 > [DOI: 10.1109/TCSVT.2025.3613244](https://doi.org/10.1109/TCSVT.2025.3613244)
 
-Real bitstreams, not estimates: every reported rate comes from bytes actually written by
-the entropy coder, and every reported image is decoded from those same bytes.
+Every rate reported in this repository comes from **actual entropy-coded bytes**, and every
+decoded image and metric is computed from those same bytes — never from continuous rate
+estimates.
 
-## Status
+*Development and verification run on an Apple M2 Pro. Full-width training runs behind the
+headline benchmarks ran on a rented cloud GPU.*
 
-Seven of the [14 planned phases](docs/03-implementation-plan.md) are built. The plan now
-carries a [revised roadmap](docs/03-implementation-plan.md#phase-map-revised) naming which of
-the remaining phases get finished, which are cut, and why.
+---
 
-| | | |
+## What Is Built
+
+The project is organized around the working codec as it exists today rather than an open-ended
+standards checklist. Components that were intentionally left out are listed explicitly below.
+
+| Component | Module | Status |
 |---|---|---|
-| **Phases 1–2** | environment, datasets, anchor codecs, 7 metrics, BD-rate harness | done |
-| **Phase 3** | mean-scale hyperprior, rANS entropy coder, full training loop | done |
-| **Phase 4** | two-branch YCbCr architecture (separate luma / chroma latents) | done |
-| **Phase 5** | residual coding with split hyper decoders | done |
-| **Phase 6** | the 4-stage Multi-Context Model (§VI-D), coset order from the WG1 reference software | done |
-| **Phase 8** | gain unit, 3D quality map / RoI, bit-rate matching, the paper's 4-stage schedule | built, untrained |
-| **Phase 10** | RVS, LSBS, the four post-filters | next |
-| **Phases 13–14** | ablation table, encoder/decoder CLI, demo, report | the deliverable |
+| **Colour pipeline & transforms** | `jpegai/models/colour.py`, `twobranch.py` | Complete — BT.709 YCbCr, two-branch luma/chroma (internal 4:4:4, 4:2:2, 4:2:0), luma-only fast path |
+| **Entropy model & CDFs** | `jpegai/models/entropy.py`, `cdf.py`, `hyper.py` | Complete — factorised hyper-prior, split prediction/scale decoders, 32-level log-σ grid, integer `Iσ` indexing, `compressai` rANS |
+| **Multi-Context Model (MCM)** | `jpegai/models/mcm.py` | Complete — 4-stage checkerboard on luma; diagonal-first coset order verified against the WG1 reference software |
+| **Variable rate & RoI** | `jpegai/models/gain.py`, `jpegai/coder/brm.py` | Complete + trained (`p8_vr_mcm_IV`) — per-branch gain vectors, `Δβ ∈ [-1069, 702]`, Table I spatial quality map, bit-rate matching |
+| **Switchable coding tools** | `jpegai/models/tools/` | Built (`rvs`, `lsbs`, `lef`, `icci`, `efe-nonlinear`, `efe-linear`), identity-at-init; inert at this training scale |
+| **Container, CLI & demo** | `jpegai/codestream/`, `jpegai/cli.py`, `demo/` | Complete — lossless `.jpegai` wrapper, `encode`/`decode`/`inspect`/`bench`/`conform` CLI, Streamlit app |
+| **Evaluation & benchmark** | `jpegai/eval/` | Complete — 7/7 paper metrics (BT.709), monotone PCHIP BD-rate, JPEG/WebP/AVIF/JP2/VVC anchors |
+| **Verification** | `tests/`, `jpegai/models/selftest.py` | **588 pytest tests**, **210 self-test checks** (**215** with `--checkpoint`, auto-detecting tier and tools) |
 
-Verification: **505 pytest tests**, **210 self-test checks** (215 with a checkpoint), 7/7 of
-the paper's metrics live, and the coder gated to ±0.5% against its own entropy model at
-every rate point.
+Deliberately out of scope (see [docs/03-implementation-plan.md](docs/03-implementation-plan.md#out-of-scope-and-deferred-features)):
+multi-decoder SOP/BOP/HOP synthesis transforms, the normative T.840-1 marker-level codestream,
+skip mode, `me-tANS`, an int8/int32 quantised hyper scale decoder, tiling/regions/progressive
+decoding, and official ONNX conformance.
 
-## Measured result
+---
 
-Nine rate points (β 0.0002 … 0.2) at the paper's own latent widths — luma 160, chroma 96 —
-50,000 steps each, each point warm-started from the one below it. Measured on 24 Kodak
-images over all seven of the paper's metrics against JPEG, WebP, AVIF and VVC, the last
-through VVenC at `preset slower` standing in for VTM. BD-rate, negative = fewer bits at
-equal quality:
+## Headline Results (Kodak, 24 Images)
 
-| vs JPEG | AVG | ms_ssim | iw_ssim | fsim | vif | nlpd | vmaf | psnr_hvs | overlap |
+One variable-rate checkpoint — `p8_vr_mcm_IV`, at the paper's full latent widths (**160 luma /
+96 chroma**) — swept across nine `Δβ` rungs (`-1069 … +702`). One set of weights produces the
+entire curve. BD-rate is computed with monotone PCHIP over the shared quality range (negative =
+fewer bits at equal quality).
+
+| vs JPEG | AVG | `ms_ssim` | `iw_ssim` | `fsim` | `vif` | `nlpd` | `vmaf` | `psnr_hvs` | overlap |
 |---|---|---|---|---|---|---|---|---|---|
-| **this codec** | **−21.4%** | −47.8 | −38.6 | −36.2 | −23.9 | −19.5 | **+4.6** | **+11.3** | 8/11 |
+| **this codec (`p8_vr_mcm_IV`)** | **−25.6%** | −43.2 | −33.6 | −32.9 | −28.9 | −25.2 | **−11.6** | **−4.0** | 7/11 |
 | WebP | −10.6% | −13.3 | −10.2 | −3.4 | −24.0 | −20.0 | −1.7 | −1.8 | 9/11 |
 | AVIF | −36.1% | −42.3 | −39.5 | −37.7 | −41.2 | −40.7 | −26.5 | −24.6 | 10/11 |
-| VVC | −45.9% | −49.1 | −47.9 | −44.4 | −53.9 | −50.6 | −41.1 | −34.2 | 9/11 |
+| VVC (VVenC slower) | −45.9% | −49.1 | −47.9 | −44.4 | −53.9 | −50.6 | −41.1 | −34.2 | 9/11 |
 
-Comfortably past JPEG and WebP; ahead of AVIF on the two structural metrics and behind it
-overall; behind VVC. `overlap` counts how many of JPEG's eleven rate points fall inside the
-shared quality range — BD-rate averages over that overlap only, so reporting it is not
-optional.
+This is the first checkpoint in the project that beats JPEG on all seven paper metrics,
+including VMAF (−11.6%) and PSNR-HVS (−4.0%). It sits between WebP and AVIF overall, ahead of
+AVIF only on MS-SSIM. For comparison, the earlier **fixed nine-point ladder**
+([`results/p6_9pt.md`](results/p6_9pt.md)) scored **−21.4% AVG** at 8/11 overlap.
 
-Full report: [`results/p6_9pt_vs_vvc.md`](results/p6_9pt_vs_vvc.md). It regenerates from the
-stored JSON with `runbench --rerender p6_9pt_vs_vvc`, re-encoding nothing.
+Full table: [`results/p8_vr_vs_anchors.md`](results/p8_vr_vs_anchors.md) (regenerable with
+`python -m jpegai.eval.runbench --rerender p8_vr_vs_anchors`).
 
-### Where the gap to the standard is
+### Re-anchored on VVC
 
-Re-anchored on VVC, which is how the paper reports (it anchors on VTM), this codec sits at
-**+47.1%** AVG. The standard's own Kodak figures are **−7.5% / −12.9% / −21.1%** for its three
-decoder complexities ([docs/05](docs/05-tables-figures-verified.md) checks that arithmetic) —
-and those are with the optional tools *on*, which this codec does not have, so the like-for-like
-target is a few points weaker than they look. Either way the gap is around 60 points, and the
-diagnostic table says where it lives:
+Re-anchored on VVC (VVenC `preset slower`, standing in for VTM), `p8_vr_mcm_IV` sits at
+**+38.6% AVG** (5/10 overlap). JPEG AI's published Kodak numbers are **−7.5% / −12.9% / −21.1%**
+for its three decoder complexities ([docs/05](docs/05-tables-figures-verified.md)).
 
-| vs VVC | psnr_y | psnr_u | psnr_v | ms_ssim | iw_ssim | fsim | vmaf | psnr_hvs |
+| vs VVC | `psnr_y` | `psnr_u` | `psnr_v` | `ms_ssim` | `iw_ssim` | `fsim` | `vmaf` | `psnr_hvs` |
 |---|---|---|---|---|---|---|---|---|
-| this codec | **+172.1** | +4.3 | +7.0 | **−1.9** | +17.6 | +14.6 | +79.2 | +80.9 |
+| **this codec** | **+128.8** | −37.5 | −39.5 | **+0.8** | +21.0 | +10.4 | +55.9 | +68.1 |
 | JPEG | +128.4 | +181.5 | +140.2 | +96.3 | +92.1 | +79.7 | +69.7 | +51.9 |
 
-Two branches, two verdicts. **Chroma is VVC-class** — +4.3% and +7.0% where JPEG is +181% and
-+140% — and MS-SSIM is level with VVC. **Luma is the entire deficit** at +172.1%, and it drags
-every pixel-error metric with it.
+Chroma beats VVC outright (−37.5% / −39.5%), and MS-SSIM is essentially tied (+0.8% over the
+5/10 shared range). The entire remaining deficit sits in the luma branch (+128.8%).
 
-MS-SSIM is also a worked example of why the `overlap` column exists. Against JPEG, VVC's −49.1%
-beats this codec's −47.8%; measured directly against VVC over their 6/10 shared range, this
-codec comes out marginally *ahead* at −1.9%. Both are correct over their own overlap window,
-and BD-rate across different windows is not transitive. The honest reading is "competitive with
-VVC on MS-SSIM", not a winner either way.
+### Key Empirical Findings & Caveats
 
-Three causes, ordered by how much is actually known about each:
+- **Training budget dwarfs small architecture changes.** At `β = 0.012`, quadrupling steps
+  (`50k → 200k`) buys **+0.90 dB** (**−15.6% rate** at matched PSNR) on Kodak, and the curve
+  had not flattened.
+- **4-stage MCM earns 1.8% rate — but only with enough budget.** Early warm-started comparisons
+  credited MCM with +0.60 dB because of 50k extra steps. A matched 200k-step three-way control
+  at `β = 0.012` ([`results/p6_200k_3way.md`](results/p6_200k_3way.md)) separates the effect:
 
-1. **Training budget.** 50,000 steps per rate point, against hundreds of thousands per model
-   × four models for the verification model. Measured rather than assumed: 4× the steps at
-   one β is worth **+0.90 dB at matched rate**, or equivalently **15.6% fewer bits at matched
-   PSNR** — one rate point on Kodak, interpolated with the same PCHIP the harness uses, so it
-   is a rate saving on PSNR and not a seven-metric BD-rate. The curve had not flattened.
-2. **Missing tools.** No RVS, LSBS or post-filters yet. The paper attributes **3.0–4.2 pp** of
-   AVG to those and puts the gain in **FSIM and VMAF** — precisely the metrics this codec
-   loses. That is Phase 10, and it is why Phase 10 is next.
-3. **MAC efficiency.** This decoder costs **325 kMAC/pxl** against the paper's 8 / 28 / 215 for
-   SOP / BOP / HOP: one synthesis transform doing the work of three, and less efficiently per
-   MAC. Phase 7 is the fix, and it is deliberately off the critical path — see the roadmap.
+  | MCM stages | bpp | psnr | `psnr_y` | `ms_ssim` | `psnr_hvs` | `vmaf` |
+  |---|---|---|---|---|---|---|
+  | none | 0.9620 | 33.735 | 34.524 | 0.9950 | 34.577 | 90.74 |
+  | 1 | 0.9636 | 33.727 | 34.544 | 0.9950 | 34.592 | 90.66 |
+  | **4 (JPEG AI's)** | **0.9446** | 33.738 | 34.513 | 0.9950 | 34.588 | **91.24** |
 
-### Two results that came out against the plan
+  1-stage MCM adds nothing (+0.17%); 4-stage MCM saves **1.81% bits** vs none (1.97% vs 1-stage).
+  At 50k steps the two are indistinguishable (32.690 vs 32.687 dB).
+- **Width ceiling explained the early plateau.** Reduced-width `tierA` (96 luma channels) tops
+  out at **32.30 dB** even with the quantiser turned off (block PCA ceiling: 30.91 dB). Switching
+  to `full` (160/96) gained **+2.12 dB** at matched 1.34 bpp ([docs/07 §5.2–5.3](docs/07-training-runbook.md)).
+- **Variable-rate span and low-end saturation.** Across Kodak (24-image mean), `p8_vr_mcm_IV`
+  spans **`9.40×`** (`1.7790 / 0.1893 bpp`); on its CUDA validation image it spans **`9.51×`**,
+  and on `kodim01` (CPU) **`8.21×`**. At `Δβ = -1069`, **`45.42%`** of luma `Iσ` values already
+  clamp to row `0` (versus `0.18%` saturating at the top end, `Δβ = +702`), so extending `Δβ`
+  further downward alone hits severe σ-table saturation.
+- **VR-vs-fixed penalty caveat.** [`results/p8_vr_penalty.md`](results/p8_vr_penalty.md) reports
+  −5.7% AVG for `p8_vr_mcm_IV` against the fixed `ladder_p6` ladder, but that compares a
+  200k+67k variable-rate run against 50k fixed models — it is not a matched-vintage penalty.
+- **VVC anchor colour matrix note.** Existing JSONs under `results/` were encoded before
+  `jpegai/eval/codecs.py` was updated to pass `out_color_matrix=bt709` / `in_color_matrix=bt709`
+  to `ffmpeg`. Clear the VVC cache before re-running VVC benchmarks if you want BT.709-matched
+  VVC numbers.
+- **CUDA vs CPU rounding drift.** On CPU, `p8_vr_mcm_IV` is bit-exact across all nine `Δβ` rungs
+  (`beta_maxerr = 0.0`). Its stored CUDA validation metadata shows `y_exact = False` (`0.994`)
+  and `beta_exact = False` (`3.478`), caused by GPU floating-point rounding crossing a `±0.5`
+  boundary inside the 4-stage MCM cascade.
+- **Approximate `psnr_hvs` backend.** `psnr-hvsm` publishes no macOS/arm64 wheels, so `psnr_hvs`
+  runs on this repo's DCT implementation for both codec and anchors ([docs/07 §1.2](docs/07-training-runbook.md)).
 
-**Phase 6's multi-stage context model is worth 1.8% rate, not the +0.60 dB it was credited
-with — and all of it is in the stage count.** The original figure compared the MCM against a
-checkpoint that had also had 50,000 fewer steps, so it was mostly measuring the budget. Three
-runs at β 0.012 fix that: same seed weights, same 200,000 steps, same tier, differing only in
-the context model. On 24 Kodak images:
+---
 
-| MCM stages | bpp | psnr | psnr_y | ms_ssim | psnr_hvs | vmaf |
-|---|---|---|---|---|---|---|
-| none | 0.9620 | 33.735 | 34.524 | 0.9950 | 34.577 | 90.74 |
-| 1 | 0.9636 | 33.727 | 34.544 | 0.9950 | 34.592 | 90.66 |
-| **4 (the paper's)** | **0.9446** | 33.738 | 34.513 | 0.9950 | 34.588 | **91.24** |
+## Bugs Caught and Fixed
 
-Quality is matched to within 0.011 dB PSNR and 0.015 dB PSNR-HVS with MS-SSIM equal to four
-decimals, so the bpp column is a clean rate comparison: the 4-stage model spends **1.81% fewer
-bits** than no context model at all, and 1.97% fewer than a 1-stage one — while the 1-stage
-model is worth **nothing** (+0.17%, i.e. marginally worse than none). The paper's specific
-design choice is the part that pays; a context model as such is not. Single-β runs cannot
-produce a BD-rate, which is why the `+nan%` rows in
-[`results/p6_200k_3way.md`](results/p6_200k_3way.md) are correct and why this is reported at
-matched quality instead. At the shorter 50,000-step budget the tool is invisible: 1-stage and
-4-stage land on 32.690 and 32.687 dB at 0.9194 and 0.9191 bpp
-([`results/bench_all.json`](results/bench_all.json)), indistinguishable. This tool needs
-budget before it shows up at all.
+A core theme of this repository is catching silent bugs that leave tests green or output plausible
+numbers. Highlights (full post-mortems in [docs/00-START-HERE.md](docs/00-START-HERE.md)):
 
-**BD-rate was wrong by up to 72 points**, from a global cubic fit that is invalid on metrics
-that saturate near 1.0. [docs/07 §5.4](docs/07-training-runbook.md) is the post-mortem; the
-harness now uses monotone PCHIP and carries an invariance regression test.
+- **BD-rate global cubic error (72.6 pp swing):** Replacing the global cubic fit with monotone
+  PCHIP corrected Kodak `fsim` from +56.0% to −16.6% (`ms_ssim` −1.1% → −26.2%).
+- **`FactorizedPrior` median-shift table mismatch:** Sampling the CDF table at `median + v`
+  instead of `v` inflated `z_uv` by +63% (+1.85% aggregate) while staying invisible at init and
+  at convergence. Follow-up audit also fixed upper tail mass to read `pmf_length[k] - 1` instead
+  of padding index `-1`.
+- **`PixelShuffle` coset permutation (`split_pred` vs `chunk`):** Contiguous `chunk` trained
+  and decoded bit-exactly, but scrambled the warm start from split-hyper checkpoints (`0.0869`
+  vs `0.0003` mean-field deviation).
+- **One-ULP `σ`-index hazard (11 of 3,968 indices):** Integer `ceil(Iσ / 128)` and float
+  `build_indexes(σ(Iσ))` disagree on 11 multiples of 128; the split-hyper codec enforces the
+  integer path everywhere.
+- **Gain-unit `roundtrip_check` & `delta_beta_check` fixes:** `roundtrip_check` previously
+  skipped multiplying residuals by `m` (inflating `kodim01` gaps to −93.6% / −95.2% at
+  `Δβ = -1069` vs **+0.08% / +0.66%** true; `+0.36% → +0.06%` at `Δβ = 0`), and
+  `delta_beta_check` double-counted `gain_offset` while reading `beta_sat_low` from `+702`
+  (revealing `beta_sat_high = 0.18%` and `beta_sat_low = 45.42%`).
+- **Audit hardening (25 files, 17 regression tests):** Fixed double-counted `header_bytes` in
+  `ablation.py`, checkpoint metadata loss on `best.pt`/`latest.pt`/`nan.pt`, `--resume` mismatch
+  checks, container bounds/JSON/dtype validation, CLI `--crop` bounds & double-save, `bdrate.py`
+  tied log-rates and skipped `AVG`, `runbench.py` `NaN` caching and basename collisions,
+  `metrics.py` `psnr_hvs_m` edge padding & cached VMAF & `log_path` escaping, `codecs.py`
+  list-args + BT.709, `brm.py` `_band_edge`, `demo/app.py` normative `Δβ` bounds & RoI label,
+  `salvage_zip.py` `is_relative_to` traversal check, `selftest`/`lumaonly`/`VariableRateCodec`
+  tier auto-detection, and `pytest.ini` `pythonpath = .`.
 
-Development before this ran at a reduced "Tier A" width (96 latent channels), which has a hard
-ceiling: with the quantiser *disabled* those transforms still top out at **32.30 dB**, and
-block PCA at the same width tops out at 30.91 dB — so the bottleneck was dimensionality, not
-the entropy coder ([docs/07 §5.2](docs/07-training-runbook.md)). Moving to the paper's widths
-was worth **+2.12 dB** at a matched 1.34 bpp. Every number on this page is at the paper's
-widths.
+---
 
-## What happens next
-
-The [revised roadmap](docs/03-implementation-plan.md#phase-map-revised) is the authority; in
-short:
-
-1. **Train the Phase 8 checkpoint.** The variable-rate path — gain unit, the four-stage
-   schedule, the Δβ sweep through the benchmark harness — is built and verified end to end
-   against a smoke checkpoint. What it needs is one real Stage III/IV run, which then produces
-   the ≥10× rate span from a single model and the variable-rate BD-rate penalty that the paper
-   does not publish.
-2. **Phase 10 — RVS, LSBS, post-filters.** The only remaining phase with a measured reason to
-   expect gain, for the reason in cause 2 above.
-3. **Phases 13–14 — the deliverable.** Ablation table, `jpegai encode` / `decode` / `inspect`
-   CLI, the RoI and progressive-decode demo, and the written report.
-
-Cut, with reasons recorded in the roadmap: Phase 11 (cross-device integer bit-exactness),
-most of Phase 12 (arbitrary image sizes kept), me-tANS from Phase 9 (skip mode kept). Phase 7
-is optional and runs only if 13–14 land early.
-
-## Read the docs in this order
-
-| # | File | What it is |
-|---|---|---|
-| 0 | [00-START-HERE.md](docs/00-START-HERE.md) | Index, current status, and what each phase settled |
-| 1 | [01-foundations.md](docs/01-foundations.md) | The prerequisites the paper assumes: rate–distortion, VAEs as codecs, hyperpriors, context models, ANS |
-| 2 | [02-jpeg-ai-explained.md](docs/02-jpeg-ai-explained.md) | The paper section by section, with every shape, equation and rationale |
-| 3 | [03-implementation-plan.md](docs/03-implementation-plan.md) | The 14-phase build plan, and the revised roadmap over the top of it |
-| 4 | [04-reference-data.md](docs/04-reference-data.md) | Extracted tables, marker codes, tensor-shape cheat sheet |
-| 5 | [05-tables-figures-verified.md](docs/05-tables-figures-verified.md) | Tables III–VI checked arithmetically; establishes Kodak as the yardstick |
-| 6 | [06-normative-constants.md](docs/06-normative-constants.md) | Every constant not in the paper, traced to the WG1 reference software |
-| 7 | [07-training-runbook.md](docs/07-training-runbook.md) | **How to run it**: pre-flight, the training commands, what the log lines mean, results so far |
-
-## Quick start
+## Quick Start
 
 ```bash
 bash setup.sh
 ```
 
-Then confirm the whole codec path — transforms, CDF construction, rANS round-trip — on your
-device in about 30 seconds:
+Run the test suite and self-test (no checkpoints required):
 
 ```bash
-.venv/bin/python -m jpegai.models.selftest --device mps
+.venv/bin/pytest
+.venv/bin/python -m jpegai.models.selftest --device cpu
 ```
 
-Train the rate ladder that produced the numbers above (see
-[docs/07 §7](docs/07-training-runbook.md) for wall-clock estimates — this is a GPU-hours job,
-not a laptop one):
+Validate a trained checkpoint (tier and tools are auto-detected from checkpoint metadata):
 
 ```bash
-.venv/bin/python -u -m jpegai.train.runladder --tier full --model twobranch-mcm --name ladder_p6 --betas 0.0002,0.0005,0.001,0.002,0.005,0.012,0.03,0.075,0.2 --iterations 50000 --batch 8 --device cuda
+.venv/bin/python -m jpegai.models.selftest --device cpu --checkpoint checkpoints/p8_vr_mcm_IV/final.pt
 ```
 
-Measure it against the four anchors through the same harness that produced the table above:
+Encode, inspect, conformance-check, and decode a real `.jpegai` file:
 
 ```bash
-.venv/bin/python -m jpegai.eval.runbench --codecs jpeg,webp,avif,vvc --neural checkpoints/ladder_p6 --out bench_p6
+.venv/bin/python -m jpegai encode in.png out.jpegai --checkpoint checkpoints/p8_vr_mcm_IV/final.pt --beta-luma 0 --beta-chroma 0
+.venv/bin/python -m jpegai inspect out.jpegai
+.venv/bin/python -m jpegai conform out.jpegai
+.venv/bin/python -m jpegai decode out.jpegai rec.png --checkpoint checkpoints/p8_vr_mcm_IV/final.pt
 ```
 
-Or sweep one variable-rate checkpoint instead of a ladder of them — this is the Phase 8 path,
-built and verified end to end but with no trained weights behind it yet:
+Launch the interactive Streamlit demo:
 
 ```bash
-.venv/bin/python -m jpegai.eval.runbench --codecs jpeg --neural checkpoints/vr --delta-beta -1069,-800,-600,-400,-200,0,200,450,702 --out bench_vr
+.venv/bin/streamlit run demo/app.py
 ```
 
-## Layout
+Benchmark the variable-rate checkpoint or a fixed-rate ladder against the four anchors:
 
+```bash
+# Variable-rate sweep (single checkpoint)
+.venv/bin/python -m jpegai.eval.runbench --codecs jpeg,webp,avif,vvc \
+  --neural checkpoints/p8_vr_mcm_IV \
+  --delta-beta -1069,-800,-600,-400,-200,0,200,450,702 --out bench_vr
+
+# Fixed-rate ladder
+.venv/bin/python -m jpegai.eval.runbench --codecs jpeg,webp,avif,vvc \
+  --neural checkpoints/ladder_p6 --out bench_p6
 ```
+
+Train a fixed-rate ladder (GPU strongly recommended — see [docs/07](docs/07-training-runbook.md)):
+
+```bash
+.venv/bin/python -u -m jpegai.train.runladder --tier full --model twobranch-mcm \
+  --name ladder_p6 --betas 0.0002,0.0005,0.001,0.002,0.005,0.012,0.03,0.075,0.2 \
+  --iterations 50000 --batch 8 --device cuda
+```
+
+---
+
+## Documentation
+
+| # | Document | What it covers |
+|---|---|---|
+| 0 | [docs/00-START-HERE.md](docs/00-START-HERE.md) | Current status, verified component summaries, and full bug-fix post-mortems |
+| 1 | [docs/01-foundations.md](docs/01-foundations.md) | Theory prerequisites: rate–distortion, VAEs, hyperpriors, context models, ANS |
+| 2 | [docs/02-jpeg-ai-explained.md](docs/02-jpeg-ai-explained.md) | Section-by-section walkthrough of the JPEG AI overview paper |
+| 3 | [docs/03-implementation-plan.md](docs/03-implementation-plan.md) | **Current architecture & design spec**, module map, deferred features, open experiments |
+| 4 | [docs/04-reference-data.md](docs/04-reference-data.md) | Extracted tables, marker codes, tensor shapes, and reference checklists |
+| 5 | [docs/05-tables-figures-verified.md](docs/05-tables-figures-verified.md) | Tables III–VI transcribed and checked arithmetically |
+| 6 | [docs/06-normative-constants.md](docs/06-normative-constants.md) | Constants not in the paper, traced to the WG1 reference software |
+| 7 | [docs/07-training-runbook.md](docs/07-training-runbook.md) | Setup, pre-flight, training commands, log reading, and historical ladder results |
+
+---
+
+## Repository Layout
+
+```text
 jpegai/
-  models/        transforms, hyperpriors, entropy models, CDF tables, MCM, gain unit, self-test
-  models/tools/  reserved for Phase 10's switchable tools (RVS, LSBS, post-filters) — empty
-  coder/         encoder-side and non-normative: bit-rate matching. Nothing here enters a bitstream
-  codestream/    reserved for Phase 9's marker-level codestream — empty
-  train/         training loop, losses, the paper's 4-stage schedule, the rate-ladder driver
-  eval/          metrics, anchor codecs, BD-rate, the benchmark harness
-  data/          dataset loaders and the DIV2K zip salvage tool
-  config/        tierA.yaml (development) and full.yaml (the paper's widths)
-cloud/           the marimo notebook that drives a rented GPU box
-cloud_results/   logs and ladder.json from those runs — the provenance of the numbers above
-docs/            the written study and the runbook
-results/         benchmark JSON, markdown and plots, all regenerable without re-encoding
-tests/           505 tests
-tools/           scan_per_image.py — median/MAD outlier scan that catches entropy-coder desyncs
+  models/        colour pipeline, two-branch codec, split hyperpriors, entropy/CDF, MCM, gain unit, self-test
+  models/tools/  optional coding tools: rvs.py, lsbs.py, postfilter.py (built, identity-at-init, inert at scale)
+  coder/         non-normative encoder-side bit-rate matching (brm.py)
+  codestream/    container.py — lossless .jpegai wrapper (magic, version, JSON header, raw rANS payload)
+  train/         training loop, losses, 4-stage schedule, dataset, rate-ladder driver
+  eval/          7 paper metrics, anchor codecs, PCHIP BD-rate, ablation, luma-only probe, runbench
+  data/          crop extractor and truncated-zip CRC salvage tool
+  config/        tierA.yaml (dev) and full.yaml (160/96 paper widths) + invariant-checking loader
+  cli.py         encode / decode / inspect / bench / conform entry point
+demo/            Streamlit app + headless engine over the real codec path
+cloud/           marimo notebook and seed stripper for rented GPU runs
+cloud_results/   logs and ladder.json snapshots from cloud runs
+results/         benchmark JSON, markdown, and RD plots (regenerable from JSON)
+tests/           20 test files, 588 pytest tests
+tools/           scan_per_image.py — median/MAD outlier detector for coder desyncs
+docs/            study notes, architecture spec, verified constants, runbook
 ```
 
-The `coder/` ↔ `codestream/` split is deliberate and worth one sentence: a change under
-`coder/` can cost BD-rate and encode time but can never make a stream undecodable, and a
-change under `codestream/` can.
+The `coder/` ↔ `codestream/` split is deliberate: changes in `coder/` affect rate control or
+encode speed and cannot break bitstream decoding; changes in `codestream/` define the on-disk
+format.
 
-## What is not in this repo
+## What Is Not Checked Into Git
 
-Datasets (`data/`), trained weights (`checkpoints/`, except each run's `ladder.json`), the WG1
-reference software (`ref/`, a separate project under its own terms), and the paper's own text
-and figures (IEEE copyright). `setup.sh` fetches the datasets;
-[docs/07-training-runbook.md](docs/07-training-runbook.md) produces the weights.
-
-The written report is also absent on purpose. A draft exists locally, but it predates the
-results on this page and is being rewritten from scratch as part of Phase 14 — once as the
-report proper, and once at more depth for my own use.
+Datasets (`data/`), model weights (`checkpoints/`, except each run's `ladder.json`), the WG1
+reference software (`ref/`), IEEE-copyrighted paper extracts (`paper/paper_text.txt`,
+`paper/imgs/`), cloud seed tarballs (`cloud/seeds*/`), and local draft report builds (`report/`,
+`JPEG-AI-Report.{html,pdf}`). `setup.sh` fetches datasets;
+[docs/07-training-runbook.md](docs/07-training-runbook.md) reproduces training.

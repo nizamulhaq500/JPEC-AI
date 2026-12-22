@@ -200,6 +200,10 @@ class GainUnit(nn.Module):
         """
         o = self.vector + _as_tensor(delta_beta, self.vector)
         if q_index is not None:
+            if q_index.ndim != 4 or q_index.shape[1] != 1:
+                raise ValueError(
+                    f"q_index must have shape (N, 1, H, W), got {tuple(q_index.shape)}"
+                )
             o = o + self.q_offsets[_check_q(q_index) + Q_ZERO]
         if quantise:
             grid = float(1 << self.scaler_precision)
@@ -257,7 +261,7 @@ def _as_tensor(delta_beta: int | float | Tensor, like: Tensor) -> Tensor:
 def _check_q(q_index: Tensor) -> Tensor:
     """A spatial map as int64 indices, or a clear error. Bounds first, always: an
     out-of-range index would silently wrap into the other end of Table I."""
-    if q_index.dtype not in (torch.int8, torch.int16, torch.int32, torch.int64):
+    if q_index.dtype not in (torch.uint8, torch.int8, torch.int16, torch.int32, torch.int64):
         raise TypeError(f"q_index must be an integer tensor, got {q_index.dtype}")
     lo, hi = int(q_index.min()), int(q_index.max())
     if lo < Q_INDEX_MIN or hi > Q_INDEX_MAX:

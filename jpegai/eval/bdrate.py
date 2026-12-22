@@ -145,9 +145,22 @@ def bd_psnr(rate_anchor, qual_anchor, rate_test, qual_test, *, min_points: int =
         raise ValueError(f"need >= {min_points} points, got {lr_a.size} and {lr_t.size}")
 
     # Abscissa and ordinate swap: integrate quality over the shared log-rate range.
-    # `_prep` sorted by quality; PCHIP needs log-rate increasing, so re-sort.
-    oa, ot = np.argsort(lr_a), np.argsort(lr_t)
-    return _integrate(lr_a[oa], q_a[oa], lr_t[ot], q_t[ot])
+    # `_prep` sorted/deduped by quality; PCHIP also needs strictly increasing log-rate,
+    # so collapse tied log-rate points by averaging their quality.
+    oa = np.argsort(lr_a)
+    ot = np.argsort(lr_t)
+    def _dedup_x(x, y):
+        ux, inv = np.unique(x, return_inverse=True)
+        if ux.size == x.size:
+            return x, y
+        uy = np.array([y[inv == i].mean() for i in range(ux.size)])
+        return ux, uy
+    lr_a, q_a = _dedup_x(lr_a[oa], q_a[oa])
+    lr_t, q_t = _dedup_x(lr_t[ot], q_t[ot])
+    if lr_a.size < min_points or lr_t.size < min_points:
+        raise ValueError(f"need >= {min_points} distinct-rate points, "
+                         f"got {lr_a.size} and {lr_t.size}")
+    return _integrate(lr_a, q_a, lr_t, q_t)
 
 
 def overlap_coverage(anchor: dict, test: dict, metric: str) -> tuple[int, int]:
@@ -161,6 +174,8 @@ def overlap_coverage(anchor: dict, test: dict, metric: str) -> tuple[int, int]:
     """
     _, q_a = _prep(anchor["bpp"], anchor[metric])
     _, q_t = _prep(test["bpp"], test[metric])
+    if q_a.size == 0 or q_t.size == 0:
+        return 0, int(q_a.size)
     lo, hi = max(q_a.min(), q_t.min()), min(q_a.max(), q_t.max())
     if not (hi > lo):
         return 0, int(q_a.size)
@@ -202,7 +217,8 @@ def bd_rate_table(anchor: dict, test: dict, metrics: list[str] | None = None) ->
             worst = cov
 
     finite = [v for v in out.values() if np.isfinite(v)]
-    out["AVG"] = float(np.mean(finite)) if finite else float("nan")
+    out["AVG"] = (float(np.mean(finite))
+                  if finite and len(finite) == len(metrics) else float("nan"))
     out["_skipped"] = skipped
     out["_coverage"] = worst if worst is not None else (0, 0)
     return out

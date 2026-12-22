@@ -207,6 +207,8 @@ def build_cdf_table(
             f"shape mismatch: pmfs {pmfs.shape}, tail_masses {tail_masses.shape}, "
             f"pmf_lengths {pmf_lengths.shape}"
         )
+    if pmf_lengths.min(initial=0) < 0:
+        raise ValueError(f"pmf_lengths min {pmf_lengths.min()} must be non-negative")
     if pmf_lengths.max(initial=0) > lmax:
         raise ValueError(f"pmf_lengths max {pmf_lengths.max()} exceeds row width {lmax}")
 

@@ -202,9 +202,14 @@ def delta_beta_check(model, valid, device, *, index: int = 0,
         unit = unit and bool(torch.equal(g.scale(g.offset(0)),
                                          torch.ones_like(g.vector)))
 
+    # (4) every rung survives the round trip, not just the anchor.
+    # Also collect saturation on the *unshifted* I_sigma: `top["i_sigma"]` from
+    # `model(x)` already has `gain_offset` added inside `coder_params()`, so passing
+    # both to `gain.saturation()` would double-count the offset.
     npix = x.shape[-1] * x.shape[-2]
     cache = model.precompress(x)
     bpps, cache_ok, exact, worst_err = [], True, True, 0.0
+    sat_high = sat_low = None
     for d in ladder:
         packet = model.compress(x, delta_beta=d)
         bpps.append(model.packet_bytes(packet) * 8 / npix)
@@ -220,15 +225,26 @@ def delta_beta_check(model, valid, device, *, index: int = 0,
         ref = model(x, noise=False, ste=True, delta_beta=d)
         err = (float((dec["y_hat"] - ref["y_hat"]).abs().max())
                if dec["y_hat"].shape == ref["y_hat"].shape else float("inf"))
+        if dec.get("y_uv_hat") is not None and "y_uv_hat" in ref:
+            uv_err = (float((dec["y_uv_hat"] - ref["y_uv_hat"]).abs().max())
+                      if dec["y_uv_hat"].shape == ref["y_uv_hat"].shape
+                      else float("inf"))
+            err = max(err, uv_err)
         worst_err = max(worst_err, err)
         exact = exact and err == 0.0
+
+        if d == ladder[0] or d == ladder[-1]:
+            base_y = model.branch_y.predict(ref["z_hat"], quantise=False)["i_sigma"]
+            s_y = model.branch_y.gain.saturation(
+                base_y, ref["gain_offset"], max_index=model.sigma_index.max_index)
+            if d == ladder[0]:
+                sat_low = s_y
+            if d == ladder[-1]:
+                sat_high = s_y
 
     # (3) monotone, with a tolerance of exactly zero. A plateau is fine; a dip is not.
     drops = [bpps[i] - bpps[i - 1] for i in range(1, len(bpps))
              if bpps[i] < bpps[i - 1]]
-    top = model(x, noise=False, ste=True, delta_beta=ladder[-1])
-    sat = model.branch_y.gain.saturation(
-        top["i_sigma"], top["gain_offset"], max_index=model.sigma_index.max_index)
 
     model.train()
     return {
@@ -244,8 +260,8 @@ def delta_beta_check(model, valid, device, *, index: int = 0,
         "beta_exact": exact,
         "beta_maxerr": worst_err,
         "beta_header_b": model.header_bytes(model.compress(x, delta_beta=0)),
-        "beta_sat_high": 100.0 * sat["high"],
-        "beta_sat_low": 100.0 * sat["low"],
+        "beta_sat_high": 100.0 * sat_high["high"],
+        "beta_sat_low": 100.0 * sat_low["low"],
         "beta_ok": neutral and cache_ok and not drops and exact,
     }
 
@@ -336,7 +352,21 @@ def roundtrip_check(model, valid, device, *, index: int = 0) -> dict:
     y_ref = out["y_hat"]
     same_shape = dec["y_hat"].shape == y_ref.shape
     y_max = float((dec["y_hat"] - y_ref).abs().max()) if same_shape else float("inf")
-    z_max = float((dec["z_hat"] - out["z_hat"]).abs().max())
+    same_z = dec["z_hat"].shape == out["z_hat"].shape
+    z_max = float((dec["z_hat"] - out["z_hat"]).abs().max()) if same_z else float("inf")
+    extra_exact: dict[str, bool] = {}
+    if dec.get("y_uv_hat") is not None and "y_uv_hat" in out:
+        same_uv = dec["y_uv_hat"].shape == out["y_uv_hat"].shape
+        y_uv_max = (float((dec["y_uv_hat"] - out["y_uv_hat"]).abs().max())
+                    if same_uv else float("inf"))
+        y_max = max(y_max, y_uv_max)
+        extra_exact["y_uv_exact"] = y_uv_max == 0.0
+    if dec.get("z_uv_hat") is not None and "z_uv_hat" in out:
+        same_z_uv = dec["z_uv_hat"].shape == out["z_uv_hat"].shape
+        z_uv_max = (float((dec["z_uv_hat"] - out["z_uv_hat"]).abs().max())
+                    if same_z_uv else float("inf"))
+        z_max = max(z_max, z_uv_max)
+        extra_exact["z_uv_exact"] = z_uv_max == 0.0
 
     # Why each stream's gap is what it is, per branch.
     gc = model.gaussian_conditional
@@ -355,6 +385,9 @@ def roundtrip_check(model, valid, device, *, index: int = 0) -> dict:
         means = out[f"means{suffix}"]
         scales = out[f"scales{suffix}"]
         y_vals = y if means is None else y - means
+        gain_m = out.get(f"gain{suffix}")
+        if gain_m is not None:
+            y_vals = gain_m * y_vals
         y_sym = torch.round(y_vals).to(torch.int32)
         # Ask the model which row its coder will use. Phase 5's split branch indexes
         # through the integer `Iσ`, which differs from `build_indexes(σ)` on 11 of
@@ -454,6 +487,7 @@ def roundtrip_check(model, valid, device, *, index: int = 0) -> dict:
         "sigma_grid_pct": 100.0 * (est_q - est) / max(est, 1e-9),
         "y_exact": y_max == 0.0,
         "z_exact": z_max == 0.0,
+        **extra_exact,
         "y_maxerr": y_max,
         "y_oor_pct": y_oor,
         "z_oor_pct": z_oor,
@@ -640,8 +674,25 @@ def train(args) -> int:
         if not ck.is_absolute():
             ck = out_dir / ck
         if ck.exists():
-            blob = load_checkpoint(ck, model, opt, aux_opt)
+            blob = torch.load(ck, map_location="cpu", weights_only=False)
+            ck_meta = blob.get("meta", {})
+            want_tools = sorted(getattr(model, "tool_names", frozenset()))
+            ck_tools = sorted(ck_meta.get("tools", []))
+            for label, got, want in (("model", ck_meta.get("model"), args.model),
+                                     ("tier", ck_meta.get("tier"), args.tier),
+                                     ("tools", ck_tools, want_tools)):
+                if got is not None and got != want:
+                    raise SystemExit(
+                        f"--resume {ck.name}: checkpoint {label}={got!r} "
+                        f"does not match CLI {label}={want!r}")
+            model.load_state_dict(blob["model"], strict=False)
+            if "opt" in blob:
+                opt.load_state_dict(blob["opt"])
+            if "aux_opt" in blob:
+                aux_opt.load_state_dict(blob["aux_opt"])
             start = int(blob.get("step", 0))
+            if ws_beta is None:
+                ws_beta = ck_meta.get("anchor_beta")
             print(f"resumed {ck.name} at step {start:,}")
         elif args.resume != "latest.pt":
             raise FileNotFoundError(ck)
@@ -724,7 +775,8 @@ def train(args) -> int:
                 print(f"\nstep {step}: loss is {r['loss'].item()} -- stopping. "
                       f"bpp {float(r['bpp']):.4f} mse {float(r['mse']):.4f}")
                 save_checkpoint(out_dir / "nan.pt", model, opt, aux_opt, step,
-                                {"reason": "nan"})
+                                {"reason": "nan", "tier": args.tier,
+                                 "model": args.model, "beta": criterion.beta})
                 return 1
 
             opt.zero_grad(set_to_none=True)
@@ -804,7 +856,7 @@ def train(args) -> int:
                 # bounds the *rate error*; `streams_ok` bounds the *per-stream
                 # disagreement*, and only the second one localises.
                 flag = ("ok" if abs(rt["gap_q_pct"]) < 0.5 and rt["y_exact"]
-                        and rt["streams_ok"] else "**")
+                        and rt["z_exact"] and rt["streams_ok"] else "**")
                 yhat = "exact" if rt["y_exact"] else f"ERR {rt['y_maxerr']:.3g}"
                 # `y_oor_pct` is the worst branch. Print the secondary branch's own
                 # numbers too when there is one, so a chroma-only escape problem is
@@ -869,6 +921,9 @@ def train(args) -> int:
                     f.write(json.dumps({"step": step, "valid": v}) + "\n")
                 meta = {"tier": args.tier, "model": args.model,
                         "beta": criterion.beta, "valid": v,
+                        **({"stage": stage.name, "model_id": stage.model_id,
+                            "anchor_beta": anchor, "anchor_beta_from": anchor_src}
+                           if stage is not None else {}),
                         **({"tools": sorted(model.tool_names)}
                            if getattr(model, "tool_names", None) else {}),
                         "valid_set": getattr(valid, "roots", None)}
@@ -920,7 +975,8 @@ def train(args) -> int:
                   f"{rt['worst_stream_b']:+.0f} B ({rt['worst_stream_pct']:+.1f}%) "
                   f"-- the coder is faithful to a table that is not the density the "
                   f"rate loss was trained against")
-    print(f"         yhat bit-exact through the coder: {rt['y_exact']}")
+    print(f"         yhat bit-exact through the coder: {rt['y_exact']}"
+          f"  (zhat: {rt['z_exact']})")
     if db:
         # The rate axis of the gate. Four independent claims, printed as four lines
         # rather than one verdict, because they fail for unrelated reasons and a

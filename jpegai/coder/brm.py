@@ -232,7 +232,9 @@ def _band_edge(s: RateSearch, lo: int, hi: int, goal: float, below: bool,
     if below:
         return _lower_bound(s, lo, hi, goal, budget)
     d_above, edge = _lower_bound(s, lo, hi, goal * (1 + 1e-12), budget)
-    return clip_delta_beta(d_above - 1), edge
+    if edge and s.probe(d_above).bpp <= goal * (1 + 1e-12):
+        return d_above, True
+    return max(lo, d_above - 1), edge
 
 
 def _nearest(s: RateSearch, d: int, target_bpp: float) -> RatePoint:
@@ -253,6 +255,7 @@ def _within(bpp: float, target: float, tolerance: float) -> bool:
     return abs(bpp - target) <= tolerance * target + 1e-12
 
 
+@torch.no_grad()
 def match_rate(model, x: Tensor, target_bpp: float, *,
                q_index: Tensor | None = None,
                tolerance: float = TOLERANCE,
@@ -326,6 +329,7 @@ def match_rate(model, x: Tensor, target_bpp: float, *,
                      trace=s.trace())
 
 
+@torch.no_grad()
 def select_model(models, x: Tensor, target_bpp: float, *,
                  q_index: Tensor | None = None) -> tuple[int, list[float], list]:
     """Eq. (13): the model whose default rate is relatively closest to the target.

@@ -1,20 +1,19 @@
 # Training runbook — what to run, in what order, and what to watch
 
-Everything in `jpegai/` runs offline. This file is the short list of things that
-need **your** machine: network access for the last few packages and datasets, and a
-GPU/MPS device for the long training runs.
+Everything in `jpegai/` runs offline. This file is the short list of things that need a
+networked machine with a GPU/MPS device: network access for the last few packages and
+datasets, and the device itself for the long training runs.
 
-Read §1, run §2 (30 seconds), then start §4 and leave it. §7 is the current list of
-what is outstanding and what each item costs.
+Read §1, run §2 (30 seconds), then start §4 and leave it. §7 is the record of the training
+ladders and what each one cost.
 
 ---
 
-## 1. Outstanding network commands
+## 1. The network setup commands
 
-My sandbox has no outbound network, so these are yours. They are independent — run any
-subset, in any order. **As of 2026-08-28 §1 is closed:** §1.1 is installed, §1.2 turned
-out to be impossible on this hardware and is documented as such, and §1.3/§1.4 are
-optional.
+These need outbound network, and are independent — run any subset, in any order. **§1 is
+closed:** §1.1 is installed, §1.2 turned out to be impossible on this hardware and is
+documented as such, and §1.3/§1.4 are optional.
 
 ### 1.1 ffmpeg — done
 
@@ -62,15 +61,15 @@ working** and prints the live backend for each.
 **Done, nothing left to do here.** The history is worth keeping because the failure was
 silent: `DIV2K_valid_HR.zip` arrived truncated at 379 MiB of 428 MiB, `unzip` refused the
 whole archive, the validation directory stayed empty, and training therefore fell back to
-validating on Kodak — our *test* set. Nothing errored. I first recovered 88 of the 100
-images straight out of the partial download, each verified against the CRC32 stored in the
+validating on Kodak — the *test* set. Nothing errored. 88 of the 100 images were first
+recovered straight out of the partial download, each verified against the CRC32 stored in the
 archive:
 
 ```bash
 .venv/bin/python -m jpegai.data.salvage_zip data/div2k/DIV2K_valid_HR.zip data/div2k
 ```
 
-You then resumed the download rather than restarting it:
+The download was then resumed rather than restarted:
 
 ```bash
 curl -C - -fL -o data/div2k/DIV2K_valid_HR.zip https://data.vision.ee.ethz.ch/cvl/DIV2K/DIV2K_valid_HR.zip
@@ -87,8 +86,8 @@ deleted.
 > happened *after* ladder #0 finished and *before* ladder #1 started, so #0's five points
 > share one 88-image yardstick and every future ladder shares one 100-image yardstick.
 > Doing it mid-ladder would have changed the yardstick between rate points, and the summary
-> would have refused to treat the bpp column as comparable — correctly — and told you to
-> retrain.
+> would have refused to treat the bpp column as comparable — correctly — and flagged the
+> ladder for a retrain.
 >
 > The consequence to remember when reading results: **ladder #0's `est bpp` column is not
 > directly comparable with later ladders' `est bpp`.** It never was going to be a
@@ -113,31 +112,35 @@ run will hit — the transforms, the CDF construction, the rANS round-trip — o
 device you are about to train on:
 
 ```bash
+.venv/bin/pytest
 .venv/bin/python -m jpegai.models.selftest --device mps
+.venv/bin/python -m jpegai.models.selftest --device cpu --checkpoint checkpoints/p8_vr_mcm_IV/final.pt
 ```
 
-Expect `210/210 checks passed`. I cannot test MPS here (this sandbox is CPU-only), and
-the entropy coder is the part most likely to behave differently on another backend:
+Expect `210/210 checks passed` (or `215/215` with `--checkpoint`; `selftest` auto-reads
+`meta["tier"]` and `meta["tools"]` from the checkpoint). MPS is the backend to watch — the
+entropy coder is the part
+most likely to behave differently on another backend:
 rANS runs on CPU, so every `compress`/`decompress` crosses the device boundary. If
 something is going to break on MPS, this is where it surfaces — in half a minute
 rather than four hours in.
 
-If MPS fails and CPU passes, train with `--device cpu` and tell me the error.
+If MPS fails and CPU passes, train with `--device cpu`; the error is worth capturing.
 
 ---
 
 ## 3. How long a run takes
 
 **Measured on the M2 Pro, MPS, mean-scale at batch 8 / 256 px: 5.87 it/s.** That is
-2.3× the 2.55 it/s I measure on CPU here, and it makes
+2.3× the 2.55 it/s measured on CPU, and it makes
 
 ```
 hours ≈ steps_per_point × points ÷ it_per_s ÷ 3600
 ```
 
 come out at **2.4 h per rate point, ~12 h for a five-point ladder** at 50k steps. The
-Mac is a perfectly adequate training machine for this project; a rented GPU would only
-compress the wall clock.
+Mac handled the core phases and the full verification path; the longer full-width runs from
+variable-rate runs moved to a rented cloud GPU box, which compressed that wall clock.
 
 Two-branch models are heavier than mean-scale — 5.63 M parameters and 157 kMAC/pxl for
 `twobranch-mcm` against 3.75 M and 134 for `mean-scale` — so expect their ladders to run
@@ -149,7 +152,7 @@ Three useful budgets:
 | what | steps/point | why |
 |---|---|---|
 | smoke | 2,000 | proves the pipeline end to end; the model is still noise |
-| **demo** | **50,000** | beats JPEG clearly; what to show a professor |
+| **demo** | **50,000** | beats JPEG clearly; the budget behind the headline numbers |
 | full | 300,000+ | approaches published quality; cloud GPU territory |
 
 Warm starting means only the first point pays full price — each later β begins from
@@ -174,19 +177,19 @@ Five rate points — β = 0.002, 0.012, 0.03, 0.075, 0.2 — into
 `checkpoints/ladder/beta<value>/final.pt`. One β is one trained model is one point
 on the RD curve.
 
-**`--model` decides which phase you are measuring, and it defaults to Phase 3's
-`mean-scale`.** The command above is therefore the Phase 3 baseline, not the newest
+**`--model` selects the architecture, and it defaults to `mean-scale`.** The command above is therefore the single-branch baseline, not the newest
 codec. Add `--model` and `--name` to train a later phase, and give each ladder its own
 `--name` so they can be compared afterwards:
 
-| phase | flag | what its ladder is for |
+| step | `--model` | what it runs |
 |---|---|---|
-| 3 | *(default)* `--model mean-scale` | the single-branch baseline everything else is measured against |
-| 4 | `--model twobranch` | "two-branch beats single-branch at equal rate" |
-| 5 | `--model twobranch-split` | residual coding + split hyper decoders; `twobranch-fused` is its ablation |
-| 6 | `--model twobranch-mcm` | the context model; `-mcm2` / `-mcm1` are the 2- and 1-stage ablation |
+| baseline | *(default)* `--model mean-scale` | single-branch RGB baseline |
+| two-branch | `--model twobranch` | YCbCr two-branch with fused deconv `h_s` |
+| split-hyper | `--model twobranch-split` | residual coding + split hyper decoders (`twobranch-fused` is its ablation) |
+| MCM | `--model twobranch-mcm` | 4-stage checkerboard context model (`-mcm2` / `-mcm1` ablations) |
+| variable rate | `--model twobranch-vr-mcm` | 4-stage MCM + gain unit (`--stage III` / `--stage IV`) |
 
-A Phase 6 ladder does not have to start from noise. `--warm-start-from` points at
+An MCM ladder does not have to start from noise. `--warm-start-from` points at
 *another ladder* and seeds each rate point from that ladder's **same β** — weights only,
 by name, not the optimiser and not the step counter — so MCM initialises as a
 near-identity refiner on top of a codec that already learned this exact rate/distortion
@@ -222,7 +225,7 @@ Two lines matter. Every 500 steps:
 ```
 
 `loss` should fall and `psnr` should rise. If `loss` goes to `nan` the run stops
-itself and writes `nan.pt` — send me that and the last few log lines.
+itself and writes `nan.pt` — that file and the last few log lines are what to keep.
 
 Every 2,000 steps, the gate:
 
@@ -384,7 +387,7 @@ comparison range. Tier A was always the reduced tier for CPU development — the
 was running the *headline* ladders at it. `full.yaml` already holds the paper's own
 160/96, whose linear bound alone (35.02 dB) clears JPEG.
 
-**Ladder #0 is not wasted and should stay in the report.** It is the Phase 3 baseline at
+**Ladder #0 is not wasted and should stay in the report.** It is the `tierA` single-branch baseline,
 Tier A, every gate on it is clean, and the three measurements above are a better piece of
 evidence than a curve that happened to work: the bottleneck was located, not guessed.
 
@@ -486,7 +489,7 @@ Why it does not invalidate ladder #1: `exact` is `True` at all five points, so t
 lossless and the psnr column is exact; and BD-rate is computed from **bytes actually
 written**, never from the estimate. The gate compares actual against what the model
 predicted, and it is the actual that is reported. A mismatch means the model is
-miscalibrated, not that the curve is wrong. It also cancels in Phase 6's claim, which is
+miscalibrated, not that the curve is wrong. It also cancels in the MCM claim, which is
 measured with `--anchor ours-ladder_p5` and so shares the bug on both sides.
 
 ### 5.4 The BD-rate harness was wrong, and both headline numbers moved
@@ -572,55 +575,68 @@ Two extra points at β ≈ 0.0005 and 0.001 would bring coverage to roughly 9/11
 | `WARNING: DataLoader workers unavailable` | macOS shared-memory manager blocked | harmless, already falls back to 0 workers |
 | `WARNING: validation set ... is empty` | §1.3, now fixed permanently — 100/100 images | re-run the salvage command |
 | `WARNING: points were validated on DIFFERENT image sets` | the validation directory changed mid-ladder | see §1.3; retrain the ladder, or read only its `act bpp` column |
-| `nan` loss | learning rate or a bad batch | send `checkpoints/*/nan.pt` and the log |
-| `vs est_q` drifts past ±0.5% | entropy tables and coder disagree | send the log — this is a real bug, not tuning |
+| `nan` loss | learning rate or a bad batch | keep `checkpoints/*/nan.pt` and the log |
+| `vs est_q` drifts past ±0.5% | entropy tables and coder disagree | capture the log — this is a real bug, not tuning |
 | BD-rate is `nan` | fewer than 4 points, or no rate overlap | train more points, or widen the β range |
 | `NOTE: these curves span only part of the anchor's quality range` | the ladder's top β does not reach the anchor's top quality | train **lower**-β points; the number printed is still honest, but it averages over a slice — see §5.4 |
-| a BD-rate whose sign is impossible | you are on a pre-2026-08-29 checkout with the global-cubic fit | pull §5.4's `bdrate.py`; verify with `python -m jpegai.eval.bdrate` |
+| a BD-rate whose sign is impossible | a pre-2026-08-29 checkout with the global-cubic fit | pull §5.4's `bdrate.py`; verify with `python -m jpegai.eval.bdrate` |
 
 ---
 
-## 7. What is outstanding, and what it costs (as of 2026-08-28)
+> **Note on `roundtrip_check` and `delta_beta_check`:** Earlier revisions skipped
+> multiplying residuals by `m` in `roundtrip_check` for gain-unit checkpoints and
+> double-counted `gain_offset` (while reading `beta_sat_low` from `+702`) in
+> `delta_beta_check`. Both are fixed in `jpegai/train/loop.py`. On `p8_vr_mcm_IV`
+> (`kodim01`, CPU), `gap_q_pct` now reads **`+0.06%`** (was `+0.36%`), `beta_sat_high`
+> **`0.18%`** (was `3.29%`), and `beta_sat_low` **`45.42%`** at `Δβ = -1069`.
+>
+> **Note on VVC anchors & CUDA logs:** Existing VVC benchmark JSONs under `results/` were
+> encoded with `ffmpeg`'s default BT.601 conversion before `jpegai/eval/codecs.py` switched to
+> BT.709; clear cached VVC entries before re-running VVC benchmarks. Also note that
+> `p8_vr_mcm_III/IV` stored `y_exact = False` / `beta_exact = False` (`beta_maxerr = 3.48`)
+> on CUDA while remaining bit-exact on CPU, `cloud_ladder_p3f.log` recorded a mid-run spike
+> (`yhat ERR 3.46e+08`) plus two non-exact `final.pt` checkpoints (`beta0.03`, `beta0.075`),
+> and `ladder_p6/beta0.0002` finished slightly above the gate (`+0.56%`, `z_uv +2.6%`).
 
-Phases 3–6 are all built, and every criterion that can be checked without trained
-weights is checked: 331 pytest tests, 210 self-test checks, 215 with a checkpoint. What
-is left in Phases 4, 5 and 6 is the same kind of thing in each case — an **RD
-comparison**, which is GPU time, not code.
+## 7. The training ladders, and what each cost
 
-**§5.2 changed what to spend that time on.** Every ladder from here runs at
-**`--tier full`** (the paper's 160/96 latent widths), because Tier A's 96 channels cap
-reconstruction at ~32.3 dB and JPEG reaches 34.5 dB inside the comparison range. Four
-more Tier A ladders would all have hit the same wall, and MCM's contribution would have
-been measured against it rather than against Phase 5.
+Every criterion that can be checked without trained weights is covered by **588 pytest tests**
+(bare `.venv/bin/pytest` works via `pythonpath = .` in `pytest.ini`), 210 self-test checks,
+and 215 with a checkpoint. Turning each RD criterion into a number was GPU work — run on a
+rented cloud GPU box for the full-width and longer runs.
 
-Tier full costs **1.58×** a Tier A step for `mean-scale` and **2.14×** for
-`twobranch-mcm` (measured, CPU, batch 2 / 256 px). Against the 5.87 it/s measured on MPS
-in §3 that is:
+**§5.2 decided what to spend that time on.** Every headline ladder ran at **`--tier full`**
+(the paper's 160/96 latent widths), because Tier A's 96 channels cap reconstruction at
+~32.3 dB while JPEG reaches 34.5 dB inside the comparison range. Tier A ladders would all
+have hit the same wall, and MCM's contribution would have been measured against it rather
+than against split-hyper.
 
-| `--tier full --model` | it/s (est.) | per point | per 5-point ladder |
+Tier full cost **1.58×** a Tier A step for `mean-scale` and **2.14×** for
+`twobranch-mcm` (measured, CPU, batch 2 / 256 px). Against the 5.87 it/s on MPS
+in §3 that worked out to:
+
+| `--tier full --model` | it/s | per point | per 5-point ladder |
 |---|---|---|---|
 | `mean-scale` | ~3.7 | ~3.8 h | **~19 h** |
 | `twobranch-split` | ~3.0 | ~4.6 h | **~23 h** |
 | `twobranch-mcm` | ~2.7 | ~5.1 h | **~26 h** |
 
-Read the real `it/s` off the first log line rather than trusting the estimate.
+The real `it/s` prints on the first log line of any rerun.
 
-| # | ladder | `--model` | settles |
+| # | ladder | `--model` | result |
 |---|---|---|---|
-| 0 | `ladder` | `mean-scale` | Tier A Phase 3 — **done 2026-08-28, 5/5 clean, −0.4% vs JPEG at 4/11 overlap; see §5.2** |
-| 1 | `ladder_p5` | `twobranch-split` | Phase 5's RD — **done 2026-08-29, +1.8% vs JPEG, +2.12 dB over #0 at matched rate; see §5.3.** Also the seed for #3 |
-| 2 | `ladder_p4` | `twobranch` | "two-branch beats single-branch at equal rate" (vs #6) |
-| 3 | `ladder_p6` | `twobranch-mcm` | "MCM gives 4–9% BD-rate over Phase 5"; `--warm-start-from checkpoints/ladder_p5` |
-| 4 | `ladder_p5f` | `twobranch-fused` | the single-hyper-decoder ablation |
-| 5 | `ladder_p6a` | `twobranch-mcm2`, `-mcm1` | the 1 / 2 / 4-stage ablation |
-| 6 | `ladder_p3f` | `mean-scale` | the Phase 3 baseline **at tier full**, so #2 has a same-tier reference |
+| 0 | `ladder` | `mean-scale` | `tierA` baseline — 5/5 clean, −0.4% vs JPEG at 4/11 overlap; §5.2 |
+| 1 | `ladder_p5` | `twobranch-split` | split-hyper RD — +1.8% vs JPEG, +2.12 dB over #0 at matched rate (§5.3); also the seed for #3 |
+| 3 | `ladder_p6` | `twobranch-mcm` | fixed nine-point ladder, −21.4% AVG vs JPEG at 8/11 (`results/p6_9pt.md`); warm-started from #1 (`beta0.0002` final gate `+0.56%`) |
+| 5 | `ladder_p6a` | `twobranch-mcm1` | stage-count ablation; clean matched-budget three-way is `results/p6_200k_3way.md` |
+| 6 | `ladder_p3f` | `mean-scale` | `tier full` single-branch baseline (`beta0.03`/`0.075` saved `y_exact = False` on CUDA) |
 
-**Order matters for exactly one reason:** #1 before #3, because #3 warm-starts from it.
-If there is time for only two, run **#1 and #3** — that pair gives the Phase 6 headline,
-which is the newest claim in the project, and it is a *relative* BD-rate that
-`--anchor ours-ladder_p5` computes directly, so it does not depend on either curve
-beating JPEG. #6 is what gives the absolute "we beat JPEG" number. #4 and #5 are
-ablations: they strengthen the report but no criterion outside their own phase needs them.
+Ladders #2 (`twobranch`) and #4 (`twobranch-fused`) were not run as standalone ladders: the
+two-branch-vs-RGB and fused-vs-split paths are wired into the harness but were not needed as
+separate head-to-heads once the variable-rate checkpoint (`p8_vr_mcm_IV`) became the
+headline model. Order mattered for one reason — #1 before #3, because #3 warm-starts from it.
+The MCM claim is *relative*, a BD-rate that `--anchor ours-ladder_p5` computes directly, so
+it does not depend on either curve beating JPEG; #6 gives the absolute number against JPEG.
 
 Then the measurement, once per ladder, plus one combined run for the report:
 
@@ -628,31 +644,29 @@ Then the measurement, once per ladder, plus one combined run for the report:
 .venv/bin/python -m jpegai.eval.runbench --codecs jpeg,webp,avif --neural checkpoints/ladder_p6
 ```
 
-Two things are also outstanding that need no GPU at all and can run on the Mac whenever
-it is idle — `runbench` on the two 3k-step ladders already on disk (`ladder_cpu3k`,
-`ladder_tb3k`), which is a rehearsal of the comparison rather than a result, and the
-`runladder --bench` path, which has never been exercised end to end.
+### 7.1 The sequence that produced the ladders
 
-### 7.1 The exact sequence, copy-paste
+The baseline BD-rate (step 1) was in hand from §5.2; pre-flight (step 2) ran before every
+long job; step 3 ran before step 4, because #3 warm-starts from #1; each measurement (step 6)
+was CPU-only and safe to run alongside a training job.
 
-Step 1 is done. Steps 2 and 6 need no GPU and take minutes. **Run step 3 before step 4** —
-nothing else is ordered, so anything can be dropped from the bottom.
-
-**1. ~~The Tier A baseline BD-rate.~~ Done — §5.2.** `results/bench_kodak.{json,md,png}`.
+**1. The Tier A baseline BD-rate — §5.2.** `results/bench_kodak.{json,md,png}`.
 
 **2. Pre-flight before every long run (30 s).**
 
 ```bash
+.venv/bin/pytest
 .venv/bin/python -m jpegai.models.selftest --device mps
+.venv/bin/python -m jpegai.models.selftest --device cpu --checkpoint checkpoints/p8_vr_mcm_IV/final.pt
 ```
 
-**3. Ladder #1 — Phase 5 at tier full (~23 h). The seed for #3, so it goes first.**
+**3. Ladder #1 — `twobranch-split` at `tier full` (~23 h). The seed for #3, so it ran first.**
 
 ```bash
 .venv/bin/python -u -m jpegai.train.runladder --tier full --model twobranch-split --name ladder_p5 --device mps --iterations 50000 --batch 8 2>&1 | tee logs/ladder_p5.log
 ```
 
-**4. Ladder #3 — Phase 6, the headline (~26 h), warm-started from #1.**
+**4. Ladder #3 — `twobranch-mcm`, the fixed-rate headline (~26 h), warm-started from #1.**
 
 ```bash
 .venv/bin/python -u -m jpegai.train.runladder --tier full --model twobranch-mcm --name ladder_p6 --warm-start-from checkpoints/ladder_p5 --device mps --iterations 50000 --batch 8 2>&1 | tee logs/ladder_p6.log
@@ -662,14 +676,10 @@ Expect `warm start from ladder_p5/beta<β>` on every point, and a `tensors loade
 initialised fresh` line. A point that says *falling back to the intra-ladder warm start*
 found no `final.pt` at that β in ladder #1 — it still trains, just from a worse start.
 
-**5. Ladder #6 then #2 — the tier-full Phase 3 baseline (~19 h), then Phase 4 (~23 h).**
+**5. Ladder #6 — the `tier full` `mean-scale` baseline (~19 h), the same-tier reference.**
 
 ```bash
 .venv/bin/python -u -m jpegai.train.runladder --tier full --model mean-scale --name ladder_p3f --device mps --iterations 50000 --batch 8 2>&1 | tee logs/ladder_p3f.log
-```
-
-```bash
-.venv/bin/python -u -m jpegai.train.runladder --tier full --model twobranch --name ladder_p4 --device mps --iterations 50000 --batch 8 2>&1 | tee logs/ladder_p4.log
 ```
 
 **6. Measure (~15 min each, CPU, safe to run while a ladder trains).** One run per
@@ -679,7 +689,7 @@ question, each with its own `--out` so nothing overwrites anything:
 .venv/bin/python -m jpegai.eval.runbench --codecs jpeg,webp,avif --neural checkpoints/ladder_p6 --out bench_p6_vs_jpeg
 ```
 
-The Phase 6 claim is *relative*, and `--neural` takes several ladders so BD-rate can be
+The MCM claim is *relative*, and `--neural` takes several ladders so BD-rate can be
 computed phase-against-phase instead of only against JPEG:
 
 ```bash
@@ -687,27 +697,26 @@ computed phase-against-phase instead of only against JPEG:
 ```
 
 That prints `ours-ladder_p6` against `ours-ladder_p5` directly — the 4–9% MCM number.
-The same shape gives Phase 4's claim (`--neural checkpoints/ladder_p3f,checkpoints/ladder_p4
+The same shape gives the two-branch-vs-RGB claim (`--neural checkpoints/ladder_p3f,checkpoints/ladder_p4
 --anchor ours-ladder_p3f`) and the report's combined figure (all ladders in one
 `--neural`, `--anchor jpeg`).
 
 **7. The ablations, if there is time.** `ladder_p5f` (`twobranch-fused`), then
 `ladder_p6a` twice (`twobranch-mcm2` and `twobranch-mcm1`, each with its own `--name`).
 
-### 7.2 What to check on the first tier-full point, before letting 100 h run
+### 7.2 What the first tier-full point confirmed
 
-> **Answered 2026-08-29: 35.81 dB, the first branch.** Full result in §5.3 — at matched
-> rate it is +2.12 dB over Tier A. The remaining ladders are worth their wall-clock.
+The point of moving tiers was the ceiling, so the first tier-full point was the gate on the
+rest. When `ladder_p5/beta0.2` finished it read **35.81 dB**, against 32.71 at Tier A for the
+same point — so width was the binding constraint, as §5.2 concluded, and at matched rate the
+move was worth +2.12 dB (§5.3). The decision rule it was read against:
 
-The whole point of moving tiers is the ceiling, so verify it moved. When
-`ladder_p5/beta0.2` finishes, its summary `psnr` should be **≥35 dB**. At Tier A the same
-point read 32.71.
+* **≥35 dB** — width was the binding constraint. The remaining ladders are worth their
+  wall-clock.
+* **32–34 dB** — width helped but 50k steps is the limit; the model is 2.6× larger and needs
+  longer. `--iterations` goes up before the rest.
+* **≈32.7 dB, unchanged** — width was *not* the constraint and §5.2's conclusion is wrong;
+  nothing below matters until that is understood.
 
-* **≥35 dB** — width was the binding constraint, as §5.2 concluded. Carry on.
-* **32–34 dB** — width helped but 50k steps is now the limit; the model is 2.6× larger and
-  needs longer. Raise `--iterations` before spending time on the remaining ladders.
-* **≈32.7 dB, unchanged** — width was *not* the constraint and §5.2's conclusion is wrong.
-  Stop and say so; nothing below matters until that is understood.
-
-Stopping and restarting any ladder is safe: finished points are skipped, so a re-run picks
-up at the first β with no `final.pt`. Add `--retrain` to force all of them.
+Stopping and restarting any ladder is safe: finished points are skipped, so a re-run picks up
+at the first β with no `final.pt`. Add `--retrain` to force all of them.

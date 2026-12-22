@@ -256,7 +256,7 @@ class EntropyModel(nn.Module):
                 buf = getattr(self, name)
                 incoming = state_dict[key]
                 if buf.shape != incoming.shape:
-                    setattr(self, name, incoming.clone())
+                    setattr(self, name, incoming.to(device=buf.device).clone())
         return super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     @property
@@ -496,6 +496,14 @@ class FactorizedPrior(EntropyModel):
             keep_hi = upper >= -thr           # P(symbol > v + 0.5) <= tail_mass/2
             covered = bool(keep_lo[:, 0].all()) and bool(keep_hi[:, -1].all())
             if covered or half >= max_half_width:
+                if not covered:
+                    import warnings
+                    warnings.warn(
+                        f"FactorizedPrior._density_extent hit max_half_width={max_half_width} "
+                        "without covering tail_mass/2 on every channel",
+                        RuntimeWarning,
+                        stacklevel=2,
+                    )
                 break
             half *= 2
         n = 2 * half + 1
@@ -573,8 +581,11 @@ class FactorizedPrior(EntropyModel):
         pmf, lower, upper = self._likelihood(samples.unsqueeze(1), stop_gradient=True)
         pmf = pmf[:, 0, :]
         # Mass outside the table, both sides, as one escape symbol. sigmoid(lower)
-        # is P(below the table); sigmoid(-upper) is P(above it).
-        tail = (torch.sigmoid(lower[:, 0, 0]) + torch.sigmoid(-upper[:, 0, -1]))
+        # is P(below the table); sigmoid(-upper) is P(above the channel's actual
+        # upper boundary `pmf_length[k] - 1`, NOT padding index `-1`).
+        ch = torch.arange(self.channels, device=dev)
+        tail_hi = (pmf_length - 1).clamp_min(0).long()
+        tail = torch.sigmoid(lower[:, 0, 0]) + torch.sigmoid(-upper[ch, 0, tail_hi])
 
         cdfs, lengths = build_cdf_table(
             pmf.cpu().numpy(), tail.cpu().numpy(), pmf_length.cpu().numpy(),

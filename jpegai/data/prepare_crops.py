@@ -278,7 +278,9 @@ def main(argv: list[str] | None = None) -> int:
 
     total, nbytes = manifest["total_crops"], manifest["total_bytes"]
     print(f"\n{total} crops, {nbytes / 2**30:.2f} GiB total")
-    print(f"manifest {mpath.relative_to(PROJECT_ROOT)}")
+    m_disp = (mpath.relative_to(PROJECT_ROOT)
+              if mpath.is_relative_to(PROJECT_ROOT) else mpath)
+    print(f"manifest {m_disp}")
     if total == 0:
         print("\nNo crops written. The source datasets are not downloaded yet:")
         print("    bash setup.sh")

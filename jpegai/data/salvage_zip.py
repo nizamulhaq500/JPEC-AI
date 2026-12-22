@@ -102,7 +102,8 @@ def scan(blob: memoryview) -> tuple[list[Entry], int]:
         entries.append(Entry(name, method, crc, csize, usize, data_at, streamed))
         pos = data_at + csize
         if streamed:
-            pos += 16                               # data descriptor, sans signature
+            # Data descriptor may be 16 bytes (with PK\x07\x08 signature) or 12 bytes (without).
+            pos += 16 if bytes(blob[pos:pos + 4]) == b"PK\x07\x08" else 12
     return entries, pos
 
 
@@ -138,7 +139,7 @@ def extract(entry: Entry, blob: memoryview, out_root: Path,
     # concern for a dataset from ETH Zurich, but this tool is generic and the
     # check is two lines.
     dest = (out_root / entry.name).resolve()
-    if not str(dest).startswith(str(out_root.resolve())):
+    if not dest.is_relative_to(out_root.resolve()):
         return False, "path escapes the output directory"
     if not dry_run:
         dest.parent.mkdir(parents=True, exist_ok=True)

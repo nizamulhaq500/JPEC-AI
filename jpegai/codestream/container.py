@@ -78,8 +78,20 @@ def _encode_tensor(t: Tensor) -> tuple[dict, bytes]:
 
 
 def _decode_tensor(meta: dict, raw: bytes) -> Tensor:
-    arr = np.frombuffer(raw, dtype=np.dtype(meta["dtype"]))
-    arr = arr.reshape(meta["shape"]).copy()   # copy: frombuffer is read-only
+    if not isinstance(meta, dict):
+        raise ValueError("q_residual metadata must be a mapping")
+    dt = np.dtype(meta["dtype"])
+    if not np.issubdtype(dt, np.integer):
+        raise ValueError(f"q_residual dtype must be integer, got {dt}")
+    shape = [int(v) for v in meta["shape"]]
+    if any(v < 0 for v in shape):
+        raise ValueError(f"q_residual shape has negative dimension: {shape}")
+    expected = int(np.prod(shape, dtype=np.int64)) * dt.itemsize if shape else dt.itemsize
+    if len(raw) != expected or int(meta.get("nbytes", expected)) != expected:
+        raise ValueError(
+            f"q_residual size mismatch: got {len(raw)} B, expected {expected} B for {dt} {shape}"
+        )
+    arr = np.frombuffer(raw, dtype=dt).reshape(shape).copy()   # copy: frombuffer is read-only
     return torch.from_numpy(arr)
 
 
@@ -119,7 +131,7 @@ def write_packet(path, packet: dict) -> int:
             rec[short] = lengths
         header["branches"][branch] = rec
 
-    if "delta_beta" in packet:
+    if packet.get("delta_beta") is not None:
         d_y, d_uv = packet["delta_beta"]
         header["delta_beta"] = [int(d_y), int(d_uv)]
     if packet.get("q_residual") is not None:
@@ -146,8 +158,21 @@ def _read_header(f) -> tuple[dict, int]:
         raise ValueError(f"not a .jpegai container: magic {magic!r} != {MAGIC!r}")
     if version != CONTAINER_VERSION:
         raise ValueError(f"container version {version} != {CONTAINER_VERSION}")
-    header = json.loads(f.read(hlen).decode("utf-8"))
+    raw_header = f.read(hlen)
+    if len(raw_header) != hlen:
+        raise ValueError(f"truncated file: expected {hlen} header bytes, got {len(raw_header)}")
+    try:
+        header = json.loads(raw_header.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"corrupt container header: {exc}") from exc
+    if not isinstance(header, dict):
+        raise ValueError("corrupt container header: top level must be a JSON object")
+    for req in ("shape", "pad", "internal_format", "branches"):
+        if req not in header:
+            raise ValueError(f"corrupt container header: missing {req!r}")
     return header, version
+
+
 def read_packet(path) -> dict:
     """Inverse of `write_packet`: the exact packet dict `compress` produced."""
     with open(path, "rb") as f:
@@ -166,19 +191,37 @@ def read_packet(path) -> dict:
         for key, short in (("y_strings", "y"), ("z_strings", "z")):
             strings = []
             for n in rec[short]:
+                n = int(n)
+                if n < 0 or off + n > len(payload):
+                    raise ValueError(
+                        f"corrupt container: {branch}.{short} length {n} out of payload bounds"
+                    )
                 strings.append(payload[off:off + n])
                 off += n
             part[key] = strings
         packet[branch] = part
 
-    if "delta_beta" in header:
+    if "delta_beta" in header and header["delta_beta"] is not None:
         packet["delta_beta"] = (int(header["delta_beta"][0]),
                                 int(header["delta_beta"][1]))
     if "q_residual" in header:
         meta = header["q_residual"]
-        packet["q_residual"] = _decode_tensor(meta, payload[off:off + meta["nbytes"]])
-        off += meta["nbytes"]
+        nbytes = int(meta["nbytes"])
+        if nbytes < 0 or off + nbytes > len(payload):
+            raise ValueError(
+                f"corrupt container: q_residual length {nbytes} out of payload bounds"
+            )
+        packet["q_residual"] = _decode_tensor(meta, payload[off:off + nbytes])
+        off += nbytes
+    if off != len(payload):
+        raise ValueError(
+            f"corrupt container: {len(payload) - off} trailing byte(s) after declared payload"
+        )
     if "tools" in header:
+        if not isinstance(header["tools"], list) or not all(
+            isinstance(t, str) for t in header["tools"]
+        ):
+            raise ValueError("corrupt container: tools must be a list of strings")
         packet["tools"] = list(header["tools"])
     return packet
 

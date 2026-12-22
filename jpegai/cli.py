@@ -102,6 +102,11 @@ def cmd_encode(args) -> int:
 
     rgb = _read_rgb(args.input)
     model, meta, dev = _load_model(args.checkpoint, args.device)
+    if not hasattr(model, "fmt"):
+        raise SystemExit(
+            f"checkpoint model {meta.get('model', 'scale')!r} is single-branch; "
+            "the .jpegai container requires a two-branch checkpoint"
+        )
 
     if args.internal_format and args.internal_format != model.fmt.name:
         raise SystemExit(f"checkpoint codes {model.fmt.name}, not {args.internal_format}; "
@@ -109,6 +114,14 @@ def cmd_encode(args) -> int:
     if (args.beta_luma or args.beta_chroma) and not getattr(model, "gain", False):
         raise SystemExit("--beta-luma/--beta-chroma need a gain checkpoint; this one is "
                          "fixed-rate (its rate is set by the weights, not a header)")
+    if getattr(model, "gain", False):
+        from jpegai.models.gain import DELTA_BETA_MAX, DELTA_BETA_MIN
+        for label, val in (("beta-luma", args.beta_luma), ("beta-chroma", args.beta_chroma)):
+            if not DELTA_BETA_MIN <= val <= DELTA_BETA_MAX:
+                raise SystemExit(
+                    f"--{label} {val} out of normative range "
+                    f"[{DELTA_BETA_MIN}, {DELTA_BETA_MAX}]"
+                )
 
     tools = _parse_tools(args.tools)
     if tools:
@@ -144,7 +157,7 @@ def cmd_decode(args) -> int:
     import torch
 
     packet = read_packet(args.input)
-    model, meta, dev = _load_model(args.checkpoint, args.device)
+    model, _meta, dev = _load_model(args.checkpoint, args.device)
 
     apply_tools = _parse_tools(args.tools)
     if apply_tools:
@@ -155,16 +168,23 @@ def cmd_decode(args) -> int:
     with torch.no_grad():
         rec = model.decompress(packet, device=dev, luma_only=args.luma_only,
                                apply_tools=apply_tools)
-    arr = _save_rgb(args.output, rec["x_hat"])
-
     if args.crop:
         try:
             cx, cy, cw, ch = (int(v) for v in args.crop.split(","))
-        except ValueError:
-            raise SystemExit("--crop wants x,y,w,h (four integers)")
-        arr = arr[cy:cy + ch, cx:cx + cw]
+        except ValueError as err:
+            raise SystemExit("--crop wants x,y,w,h (four integers)") from err
+        out = (rec["x_hat"].clamp(0, 1) * 255.0).round().to(torch.uint8)
+        arr = out.squeeze(0).permute(1, 2, 0).cpu().numpy()
+        ih, iw = arr.shape[:2]
+        if cx < 0 or cy < 0 or cw <= 0 or ch <= 0 or cx + cw > iw or cy + ch > ih:
+            raise SystemExit(
+                f"--crop {cx},{cy},{cw},{ch} out of bounds for {iw}x{ih} image"
+            )
+        arr = np.ascontiguousarray(arr[cy:cy + ch, cx:cx + cw])
         from PIL import Image
-        Image.fromarray(np.ascontiguousarray(arr)).save(args.output)
+        Image.fromarray(arr).save(args.output)
+    else:
+        arr = _save_rgb(args.output, rec["x_hat"])
     h, w = arr.shape[:2]
     print(f"decoded {args.input} -> {args.output}  ({w}x{h}"
           f"{', luma only' if args.luma_only else ''})")
@@ -217,11 +237,24 @@ def cmd_conform(args) -> int:
         payload = f.read()
 
     declared = 0
+    lengths_ok = True
     for br in ("luma", "chroma"):
         rec = header["branches"][br]
-        declared += sum(rec["y"]) + sum(rec["z"])
+        for key in ("y", "z"):
+            vals = rec[key]
+            if any(int(v) < 0 for v in vals):
+                lengths_ok = False
+            declared += sum(int(v) for v in vals)
     if "q_residual" in header:
-        declared += header["q_residual"]["nbytes"]
+        qmeta = header["q_residual"]
+        qn = int(qmeta["nbytes"])
+        dt = np.dtype(qmeta["dtype"])
+        qshape = [int(v) for v in qmeta["shape"]]
+        expected_q = (int(np.prod(qshape, dtype=np.int64)) * dt.itemsize
+                      if qshape else dt.itemsize)
+        if qn < 0 or any(v < 0 for v in qshape) or not np.issubdtype(dt, np.integer) or qn != expected_q:
+            lengths_ok = False
+        declared += qn
 
     pkt = read_packet(path)
     recomputed = TwoBranchCodec.packet_bytes(pkt)
@@ -229,8 +262,8 @@ def cmd_conform(args) -> int:
 
     checks = [
         (f"well-formed container (magic, v{version})", True, ""),
-        ("declared stream lengths cover the payload",
-         declared == len(payload), f"{declared} vs {len(payload)} B"),
+        ("declared stream lengths valid and cover the payload",
+         lengths_ok and declared == len(payload), f"{declared} vs {len(payload)} B"),
         ("packet rate recomputes from the file",
          recomputed == stored, f"{recomputed} vs {stored} B"),
     ]

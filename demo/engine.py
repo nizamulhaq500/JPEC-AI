@@ -20,7 +20,7 @@ import numpy as np
 import torch
 
 from jpegai import cli
-from jpegai.codestream import coded_bytes, describe, read_packet, write_packet
+from jpegai.codestream import coded_bytes, describe, write_packet
 
 # What the demo can honestly show, and what it deliberately cannot. The app renders this
 # verbatim, so the honesty boundary is on screen, not buried in a footnote.

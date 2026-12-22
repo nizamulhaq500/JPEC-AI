@@ -52,11 +52,13 @@ def pool_sigma(i_sigma: Tensor, buckets: int) -> Tensor:
     """
     b, c, h, w = i_sigma.shape
     ph, pw = (-h) % POOL, (-w) % POOL
-    padded = F.pad(i_sigma.float(), (0, pw, 0, ph), value=float(PAD))
-    block_sum = F.avg_pool2d(padded, POOL, stride=POOL) * (POOL * POOL)  # Σ over 8×8
+    padded = F.pad(i_sigma.to(torch.float64), (0, pw, 0, ph), value=float(PAD))
+    hp, wp = padded.shape[-2:]
+    block_sum = padded.reshape(
+        b, c, hp // POOL, POOL, wp // POOL, POOL).sum(dim=(3, 5))       # exact Σ over 8×8
     sigma = torch.div(block_sum + (POOL * POOL) // 2, POOL * POOL,
                       rounding_mode="floor")                            # (Σ + 32) >> 6
-    up = F.interpolate(sigma, scale_factor=POOL, mode="nearest")[..., :h, :w]
+    up = F.interpolate(sigma.to(torch.float32), scale_factor=POOL, mode="nearest")[..., :h, :w]
     return up.long().clamp_(0, buckets - 1)
 
 

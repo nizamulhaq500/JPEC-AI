@@ -129,7 +129,7 @@ def measure_subsets(rate_points, tensors, subsets, device, *,
         x = x.to(device)
         for r, (model, d) in enumerate(rate_points):
             packet = model.compress(x) if d is None else model.compress(x, delta_beta=int(d))
-            nbytes = model.packet_bytes(packet) + model.header_bytes(packet)
+            nbytes = model.packet_bytes(packet)
             bpp = nbytes * 8.0 / (x.shape[-1] * x.shape[-2])
             for name, x_hat in reconstruct_subsets(model, packet, device, subsets).items():
                 vals = _metrics.compute_all(x, x_hat, metrics=list(metric_names),

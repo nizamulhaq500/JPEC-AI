@@ -417,64 +417,67 @@ Device demos: 1024×1024 in **< 20 ms** on a smartphone [36], [37]; **4K in ≈ 
 ```
 
 ### Feature coverage checklist (tick as you implement)
-```
-Architecture
-[ ] YCbCr BT.709, 4:4:4 / 4:2:2 / 4:2:0, internal ≠ output formats
-[ ] primary/secondary split; preprocessing cross-link; eq-3 concat cross-link
-[ ] monochrome (luma-only) fast decode path
-[ ] 4-stage analysis (/16), 2-stage hyper encoder (/64)
-[ ] hyper decoder (p̈) and hyper scale decoder (Iσ) as SEPARATE networks
-[ ] residual coding r̂ = round(y − p̈)
-[ ] MCM 4-stage 2×2 checkerboard, luma only
-[ ] three synthesis transforms (SOP/BOP/HOP) on one codestream
-[ ] layer restriction (conv/ReLU/ReLU6) enforced for decoderID 0 and 1
+```text
+Core architecture
+[x] YCbCr BT.709, 4:4:4 / 4:2:2 / 4:2:0 (internal format fixed per checkpoint)
+[x] primary/secondary split; preprocessing cross-link; eq-3 concat cross-link
+[x] monochrome (luma-only) fast decode path
+[x] 4-stage analysis (/16), 2-stage hyper encoder (/64)
+[x] hyper decoder (p̈) and hyper scale decoder (Iσ) as SEPARATE networks
+[x] residual coding r̂ = round(y − p̈)
+[x] MCM 4-stage 2×2 checkerboard, luma only (diagonal-first order)
+[ ] three synthesis transforms (SOP/BOP/HOP) on one codestream  (out of scope)
+[ ] layer restriction (conv/ReLU/ReLU6) enforced for decoderID 0 and 1  (out of scope)
 
 Entropy coding
-[ ] me-tANS with 4 transition tables + bound_table, FILO
-[ ] escape/outbound coding (1-bit flag → 2 or 15 bits → sign)
-[ ] dual-state interleaving even single-threaded
-[ ] hyper CDF [128,64] by channel; residual CDF [32,256] by Iσ
-[ ] skip mode + 16×16×16 cube-based override; report skip %
-[ ] multithreaded substreams with signalled offsets
+[x] rANS coder via compressai with custom quantised CDF builder (precision 16)
+[x] integer Iσ codebook (32 levels, 7 frac bits, ceil(Iσ/128), one-ULP hazard pinned)
+[ ] me-tANS with 4 transition tables + bound_table, FILO, dual-state  (deferred)
+[ ] escape/outbound coding (1-bit flag → 2 or 15 bits → sign)  (deferred with me-tANS)
+[ ] hyper CDF [128,64] by channel; residual CDF [32,256] by Iσ  (uses learned FactorizedPrior)
+[ ] skip mode + 16×16×16 cube-based override; report skip %  (deferred)
+[ ] multithreaded substreams with signalled offsets  (deferred)
 
-Tools
-[ ] RVS  (eqs 7–9, T1/T2, GRFS_Y[c], pad value 1411)
-[ ] LSBS (eq 10, TP/TR)
-[ ] gain unit (mref) + betaDisplacementLog per component
-[ ] 3D gain unit + quality map (SOQ) → RoI coding
-[ ] EFE linear, EFE nonlinear, ICCI, LEF — each skippable at decode
+Tools & variable rate
+[x] gain unit (per-branch vector) + betaDisplacementLog per component ([-1069, 702])
+[x] 3D gain unit + Table I quality map → RoI coding
+[x] RVS  (eqs 7–9, T1/T2, pad value 1411; built, inert at this scale)
+[x] LSBS (eq 10, TP/TR; built, inert at this scale)
+[x] EFE linear, EFE nonlinear, ICCI, LEF — each skippable at decode (built, inert at this scale)
+[ ] --model-id propagation for table rows 1..3  (deferred to container version bump)
 
 Functionality
-[ ] layer-based cropping (per-stage padding/cropping)
-[ ] display window (pad to multiple of 64 + crop reconstruction)
-[ ] synthesis transform tiling (bounded peak memory)
-[ ] region partitioning (multiple SORp/SORs, region_idx) + random-access crop decode
-[ ] progressive decoding (zero part of r̂; truncated codestream)
-[ ] HDR / wide-gamut metadata (RDI)
+[x] display window (pad to multiple of 64 + crop reconstruction)
+[x] post-decode CLI --crop x,y,w,h (validated bounds)
+[ ] layer-based cropping (per-stage padding/cropping)  (out of scope)
+[ ] synthesis transform tiling (bounded peak memory)  (out of scope)
+[ ] region partitioning (multiple SORp/SORs, region_idx) + random-access decode  (out of scope)
+[ ] progressive decoding (zero part of r̂; truncated codestream)  (out of scope)
+[ ] HDR / wide-gamut metadata (RDI)  (out of scope)
 
-Standards conformance
-[ ] full codestream: SOC/PIH/TOH/SOQ/RDI/UDI/SOZ/SORp/SORs/EOC + byte alignment
-[ ] TOH absent ⇒ flags inferred 0
-[ ] integer hyper scale decoder (8-bit mult, 32-bit accum) + overflow bound table
-[ ] bit-exact r̂/ẑ across CPU/MPS; tolerant x̂ (measure and report)
-[ ] profile/level IDs written and checked
-[ ] `jpegai inspect` syntax dumper
+Container & conformance
+[x] lossless .jpegai container v1 (JPAI magic, JSON header, raw rANS payload)
+[x] `jpegai inspect` & `jpegai conform` (container self-consistency)
+[ ] normative marker codestream: SOC/PIH/TOH/SOQ/RDI/UDI/SOZ/SORp/SORs/EOC  (deferred)
+[ ] integer hyper scale decoder (8-bit mult, 32-bit accum) + overflow bound table  (cut)
+[ ] bit-exact r̂/ẑ across CPU/CUDA/MPS; tolerant x̂  (CPU exact; CUDA drift open)
+[ ] official T.840-1 ONNX conformance (Track B — requires paywalled spec/models)
 
 Evaluation
-[ ] 7 metrics + PSNR-Y/U/V; BD-rate (cubic, log-rate, overlap only, per-metric then average)
-[ ] anchors: JPEG, WebP, AVIF (+ JPEG XL, VTM-11.1 stretch)
+[x] 7 paper metrics + PSNR-Y/U/V + PSNR-HVS-M; monotone PCHIP BD-rate (overlap-aware)
+[x] anchors: JPEG, WebP, AVIF, JP2, VVC (VVenC slower, BT.709 fixed in codecs.py)
+[x] kMAC/pxl counter (per-part decoder breakdown)
+[x] dataset: Kodak (24 images)
+[x] ablations: MCM 0/1/4 at 200k steps, tierA vs full, step budget 50k vs 200k, tool-off harness
+[ ] datasets: DIV2K-valid, CLIC-2024, synthetic/screen set
 [ ] learned baselines: bmshj2018, mbt2018, cheng2020
-[ ] kMAC/pxl counter; ms/MPx with per-stage breakdown
-[ ] datasets: Kodak, DIV2K-valid, CLIC-2024, small synthetic/screen set
-[ ] ablations: RVS/LSBS/LEF/ICCI/EFE ×2, MCM stages, split vs fused hyper decoder,
-    variable-rate vs fixed-λ, int vs float, two-branch vs RGB, skip on/off,
-    cropping vs display window
+[ ] matched-vintage VR-vs-fixed ladder & standalone two-branch/fused head-to-heads
 [ ] subjective sheets at ~0.08 and ~0.3 bpp with post-filters disabled
 ```
 
 ---
 
-## 14. Limitations of JPEG AI v1 (state these in your report)
+## 14. Limitations of JPEG AI v1
 
 1. Synthetic/screen content: basic support only, no dedicated tools or models; worse than
    traditional codecs on screen-captured text.

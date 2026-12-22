@@ -175,7 +175,7 @@ def test_the_identity_breaks_only_where_the_table_ends():
     o, m = g(DELTA_BETA_MAX)
     pinned = float(si.sigma((i_sigma + o).detach()).max())
     assert pinned == pytest.approx(float(si.sigma(torch.tensor(float(top)))), rel=1e-6)
-    assert float((m * si.sigma(i_sigma)).max()) > 2 * pinned
+    assert float((m * si.sigma(i_sigma)).detach().max()) > 2 * pinned
 
 
 def test_the_offset_is_a_sum_so_delta_beta_and_the_map_compose():
@@ -218,7 +218,7 @@ def test_a_per_picture_delta_beta_broadcasts_across_the_batch():
     d = torch.tensor([-500.0, 0.0, 400.0]).reshape(3, 1, 1, 1)
     o, m = g(d)
     assert o.shape == (3, 8, 1, 1)
-    assert float(m[0].mean()) < 1.0 < float(m[2].mean())
+    assert float(m[0].detach().mean()) < 1.0 < float(m[2].detach().mean())
     assert torch.allclose(m[1], torch.ones_like(m[1]))
 
 

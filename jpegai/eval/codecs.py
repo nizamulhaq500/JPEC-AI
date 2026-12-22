@@ -212,11 +212,11 @@ FFMPEG_FROM_VVC = ("{bin} -v error -y -i {bs} -frames:v 1 "
                    "-f rawvideo {rgb}")
 
 
-def _run(cmd: str) -> None:
-    r = subprocess.run(cmd, shell=True, text=True,
+def _run(cmd: list[str]) -> None:
+    r = subprocess.run(cmd, text=True, check=False,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if r.returncode:
-        raise RuntimeError(f"exit {r.returncode}: {cmd}\n{r.stdout[-1500:]}")
+        raise RuntimeError(f"exit {r.returncode}: {' '.join(cmd)}\n{r.stdout[-1500:]}")
 
 
 @dataclass
@@ -262,11 +262,17 @@ class SubprocessCodec:
             d = Path(td)
             src, yuv, bs, out = d / "s.rgb", d / "s.yuv", d / "c.266", d / "d.rgb"
             src.write_bytes(rgb.tobytes())
-            _run(FFMPEG_TO_YUV.format(bin=ff, w=w, h=h, rgb=src, yuv=yuv))
-            _run(VVENC_ENCODE.format(bin=enc, yuv=yuv, w=w, h=h, qp=int(quality),
-                                     preset=VVENC_PRESET, bs=bs))
+            _run([ff, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                  "-s", f"{w}x{h}", "-i", str(src),
+                  "-vf", "scale=in_range=full:out_range=full:out_color_matrix=bt709",
+                  "-pix_fmt", "yuv420p", "-f", "rawvideo", str(yuv)])
+            _run([enc, "--input", str(yuv), "--size", f"{w}x{h}", "--format", "yuv420",
+                  "--frames", "1", "--framerate", "1", "--qp", str(int(quality)),
+                  "--preset", VVENC_PRESET, "--output", str(bs)])
             nbytes = bs.stat().st_size
-            _run(FFMPEG_FROM_VVC.format(bin=ff, bs=bs, rgb=out))
+            _run([ff, "-v", "error", "-y", "-i", str(bs), "-frames:v", "1",
+                  "-vf", "scale=in_range=full:out_range=full:in_color_matrix=bt709",
+                  "-pix_fmt", "rgb24", "-f", "rawvideo", str(out)])
             dec = np.frombuffer(out.read_bytes(), dtype=np.uint8)
 
         if dec.size != h * w * 3:

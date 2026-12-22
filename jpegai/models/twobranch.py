@@ -896,6 +896,14 @@ class TwoBranchCodec(nn.Module):
                         q_index: Tensor | None = None) -> dict:
         """One packet at one rate point, from a `precompress` cache."""
         d_y, d_uv = self.split_delta_beta(delta_beta)
+        if self.gain:
+            from jpegai.models.gain import DELTA_BETA_MAX, DELTA_BETA_MIN
+            for label, val in (("y", d_y), ("uv", d_uv)):
+                if isinstance(val, (int, float)) and not (DELTA_BETA_MIN <= val <= DELTA_BETA_MAX):
+                    raise ValueError(
+                        f"delta_beta[{label}]={val} out of normative range "
+                        f"[{DELTA_BETA_MIN}, {DELTA_BETA_MAX}]"
+                    )
         packet = {
             "luma": self.branch_y.code_cached(cache["luma"],
                                               self.gaussian_conditional,
@@ -931,6 +939,14 @@ class TwoBranchCodec(nn.Module):
         y_lat = self.g_a_y(y)
         uv_lat = self.g_a_uv(uv, supp)
         d_y, d_uv = self.split_delta_beta(delta_beta)
+        if self.gain:
+            from jpegai.models.gain import DELTA_BETA_MAX, DELTA_BETA_MIN
+            for label, val in (("y", d_y), ("uv", d_uv)):
+                if isinstance(val, (int, float)) and not (DELTA_BETA_MIN <= val <= DELTA_BETA_MAX):
+                    raise ValueError(
+                        f"delta_beta[{label}]={val} out of normative range "
+                        f"[{DELTA_BETA_MIN}, {DELTA_BETA_MAX}]"
+                    )
         packet = {
             "luma": self.branch_y.compress(y_lat, self.gaussian_conditional,
                                            delta_beta=d_y, q_index=q_index),
@@ -1017,7 +1033,9 @@ class TwoBranchCodec(nn.Module):
             return 0
         total = 3                                     # two 12-bit header fields
         if packet.get("q_residual") is not None:
-            total += -(-int(spatial_bits(packet["q_residual"])) // 8)
+            bits = float(spatial_bits(packet["q_residual"]))
+            n_bits = int(bits) + (1 if bits > int(bits) else 0)
+            total += (n_bits + 7) // 8
         return total
 
     @staticmethod

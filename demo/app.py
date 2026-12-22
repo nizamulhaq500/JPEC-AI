@@ -32,8 +32,8 @@ from jpegai.codestream import write_packet
 
 DEFAULT_CKPT = "checkpoints/p8_vr_mcm_IV/final.pt"
 KODAK = "data/kodak"
-# Table I's Δβ range the gain unit is trained over; the demo steps in the cached grid.
-BETA_LO, BETA_HI, BETA_STEP = -1000, 700, 100
+# Normative Δβ range for the 12-bit signed picture-header field.
+BETA_LO, BETA_HI, BETA_STEP = -1069, 702, 1
 PANELS = ("Accounting", "Variable rate", "Region of interest", "Base vs full",
           "Latent bits")
 
@@ -46,7 +46,7 @@ def _load(checkpoint: str, device: str):
 
 def _img_id(rgb: np.ndarray) -> str:
     """A short content hash: an image's cache key, so it isn't re-hashed on every call."""
-    return hashlib.sha1(rgb.tobytes()).hexdigest()[:16]
+    return hashlib.blake2b(rgb.tobytes(), digest_size=8).hexdigest()
 
 
 # --- memoised codec calls --------------------------------------------------------------
@@ -221,7 +221,7 @@ def _panel_roi(img_id, ckpt, device, model, rgb, dev):
     cy = c[1].slider("box y", 0.0, 0.95, 0.25, 0.05)
     cw = c[2].slider("box width", 0.05, 1.0, 0.5, 0.05)
     ch = c[3].slider("box height", 0.05, 1.0, 0.5, 0.05)
-    boost = c[4].slider("boost (+Δβ)", 1, 8, 4)
+    boost = c[4].slider("boost (Table I q_index)", 1, 8, 4)
     mask = _rect_mask(h, w, cx, cy, cw, ch)
     rk = (cx, cy, cw, ch)
 
@@ -264,13 +264,20 @@ def _panel_base_full(img_id, ckpt, device, model, rgb, dev):
     i1, i2 = st.columns(2)
     i1.image(full, caption="full (luma + chroma)", width="stretch")
     i2.image(base, caption="luma-only base", width="stretch")
-    st.caption("The base is a prefix of the same file — a luma-only decoder reads it and "
-               "stops, skipping the chroma substreams (about a third of the payload).")
+    st.caption(f"The base is a prefix of the same file — a luma-only decoder reads it and "
+               f"stops, skipping the chroma substreams ({share:.1f}% of this payload).")
 
 
 def _panel_latent(img_id, ckpt, device, model, rgb, dev):
     st.subheader("Latent bit-allocation — where the budget goes")
-    maps = _latent(img_id, ckpt, device, (0, 0), model, dev, rgb)
+    if getattr(model, "gain", False):
+        c_l, c_c = st.columns(2)
+        bl = c_l.slider("Δβ luma (latent view)", BETA_LO, BETA_HI, 0, BETA_STEP)
+        bc = c_c.slider("Δβ chroma (latent view)", BETA_LO, BETA_HI, 0, BETA_STEP)
+        db = (bl, bc)
+    else:
+        db = (0, 0)
+    maps = _latent(img_id, ckpt, device, db, model, dev, rgb)
     st.caption(f"luma latent grid {maps['grid']} &nbsp;•&nbsp; total "
                f"{maps['total_bits']:,.0f} bits over {int(np.prod(maps['grid']))} positions")
     cols = st.columns(2)
@@ -289,7 +296,7 @@ def main():
     st.caption("A thin shell over the real codec: every panel drives the same "
                "compress / decompress / forward path as `jpegai encode/decode`.")
     _capabilities_panel()
-    rgb, model, meta, dev, ckpt, device = _sidebar()
+    rgb, model, _meta, dev, ckpt, device = _sidebar()
     img_id = _img_id(rgb)
 
     panel = st.radio("Panel", PANELS, horizontal=True, label_visibility="collapsed")

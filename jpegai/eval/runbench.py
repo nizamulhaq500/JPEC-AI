@@ -184,7 +184,10 @@ def measure_codec(
         for q in codec.qualities:
             key = str(q)
             entry = cached.get(key)
-            if entry is None or any(m not in entry for m in metric_names):
+            if entry is None or any(
+                m not in entry or not np.isfinite(float(entry[m]))
+                for m in metric_names
+            ):
                 if src is None:
                     src = np.asarray(Image.open(img_path).convert("RGB"), dtype=np.uint8)
                 t0 = time.perf_counter()
@@ -220,16 +223,20 @@ def measure_codec(
             print(f"  [{idx:3}/{len(images)}] {codec.name:5} {img_path.name:22} {state}",
                   flush=True)
 
+    def _safe_nanmean(vals):
+        arr = np.asarray(vals, dtype=float)
+        return float(np.nanmean(arr)) if np.any(np.isfinite(arr)) else float("nan")
+
     curve: dict = {"quality": list(codec.qualities), "n_images": len(images),
                    "note": codec.note}
     for field in ["bpp", "ms"] + metric_names:
-        curve[field] = [float(np.nanmean(per_quality[q][field])) for q in codec.qualities]
+        curve[field] = [_safe_nanmean(per_quality[q][field]) for q in codec.qualities]
     # Drop an extra field entirely if no image produced a value for it, so the
     # report and the plot never show an all-nan row.
     for field in _EXTRA_FIELDS:
         if field in metric_names:
             continue
-        col = [float(np.nanmean(per_quality[q][field])) for q in codec.qualities]
+        col = [_safe_nanmean(per_quality[q][field]) for q in codec.qualities]
         if not all(np.isnan(v) for v in col):
             curve[field] = col
     return curve
@@ -643,7 +650,7 @@ def rerender(stem: str, anchor_req: str | None, metrics_arg: str | None,
         before = {n: len(c["bpp"]) for n, c in curves.items()}
         curves = window_curves(curves, window)
         lo, hi = window
-        out_stem = f"{out_stem}_w{lo:g}-{hi:g}".replace(".", "p")
+        out_stem = f"{out_stem}_w{f'{lo:g}'.replace('.', 'p')}-{f'{hi:g}'.replace('.', 'p')}"
         print(f"rate window [{lo:g}, {hi:g}] bpp")
         for n, c in curves.items():
             span = (f"{min(c['bpp']):.3f}-{max(c['bpp']):.3f} bpp" if c["bpp"]
@@ -778,12 +785,27 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
 
         dirs = [d.strip() for spec in args.neural for d in spec.split(",") if d.strip()]
+        seen_names: dict[str, int] = {}
         for d in dirs:
             # One ladder keeps the plain name, so an existing cache and every command
             # already written down still hit. Several have to be told apart, and the
             # directory name is what the user chose to call the phase -- `ladder_p6`
             # becomes `ours-ladder_p6`, which is also what `--anchor` then takes.
-            name = "jpegai" if len(dirs) == 1 else f"ours-{Path(d).name}"
+            # Disambiguate colliding basenames (e.g. `a/beta0.012` vs `b/beta0.012`)
+            # using parent name / numeric suffix so curves never silently overwrite.
+            p = Path(d)
+            name = "jpegai" if len(dirs) == 1 else f"ours-{p.name}"
+            if name in seen_names:
+                parent_cand = f"ours-{p.parent.name}-{p.name}" if p.parent.name else name
+                if parent_cand not in seen_names:
+                    name = parent_cand
+                else:
+                    idx = seen_names[name] + 1
+                    while f"{name}_{idx}" in seen_names:
+                        idx += 1
+                    seen_names[name] = idx
+                    name = f"{name}_{idx}"
+            seen_names[name] = 1
             if args.delta_beta:
                 # `-vr` in the name even for a single curve, because the two kinds of
                 # run write the same files and a plot legend reading `jpegai` would not
@@ -843,6 +865,9 @@ def main(argv: list[str] | None = None) -> int:
 
     RESULTS.mkdir(parents=True, exist_ok=True)
     anchor_req = args.anchor or "jpeg"
+    anchor = anchor_req if anchor_req in curves else chosen[0].name
+    if anchor != anchor_req:
+        print(f"\nanchor {anchor_req!r} unavailable; using {anchor!r}", file=sys.stderr)
     # `label` still names the dataset inside the files and on the plot; only the
     # filename stem moves, so four ladders can be measured without each run
     # overwriting the previous one's table.
@@ -850,12 +875,8 @@ def main(argv: list[str] | None = None) -> int:
     out_json = RESULTS / f"{stem}.json"
     out_json.write_text(json.dumps(
         {"dataset": label, "root": str(root), "n_images": len(images),
-         "metrics": metric_names, "anchor": anchor_req, "curves": curves},
+         "metrics": metric_names, "anchor": anchor, "curves": curves},
         indent=1))
-
-    anchor = anchor_req if anchor_req in curves else chosen[0].name
-    if anchor != anchor_req:
-        print(f"\nanchor {anchor_req!r} unavailable; using {anchor!r}", file=sys.stderr)
     # The JSON above is the measurement and stays full-range; only the analysis below
     # sees the window, so re-widening it later never needs a re-encode.
     if window:
